@@ -18,7 +18,7 @@ Project-specific rules live in each repo's own `AGENTS.md`.
 Before changing any code:
 1. Read the repo's own instructions first: `AGENTS.md` (or `CLAUDE.md`) at the repo root and in the folder you will touch, then `README` / `CONTRIBUTING` for commands.
    Follow them over these defaults. If none exist, say so and infer commands from `package.json`, `Makefile`, `pubspec.yaml`, `go.mod` and similar.
-2. Check `git status` and the current branch. Agents work only on feature branches or worktrees; never edit directly on `main`, `master`, `dev`, `develop`, `staging` or `trunk`.
+2. Check `git status` and the current branch. Never edit directly on `main`, `master`, `dev`, `develop`, `staging` or `trunk`; create a new feature branch for a single task, and use a worktree only when running multiple tasks in the same repo.
 3. State the scope in one line, write a plan, and wait for user approval before writing any code.
 
 While coding:
@@ -52,7 +52,7 @@ Before finishing:
 
 ## Commits
 - Conventional-commit style subjects (`feat:`, `fix:`, `chore:` ...).
-- Work only on a feature branch or worktree, and ship every change through a pull request; commit, push or open a PR only when ready/asked.
+- Work on a new feature branch for a single task (or a worktree only for multiple tasks in the same repo), and ship every change through a pull request; commit, push or open a PR only when ready/asked.
 - Never auto-add the agent name as a co-author or `Co-Authored-By` trailer.
 - After a branch is merged or rebased into the default branch, delete it locally (`git branch -d`) and on the remote (`git push origin --delete <branch>`), then `git fetch --prune`.
   First confirm it landed (`git branch --merged <default>`, or `git cherry`, or the PR is merged). Never delete protected branches or a branch with unmerged commits or an open PR.
