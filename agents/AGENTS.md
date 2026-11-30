@@ -18,7 +18,7 @@ Project-specific rules live in each repo's own `AGENTS.md`.
 Before changing any code:
 1. Read the repo's own instructions first: `AGENTS.md` (or `CLAUDE.md`) at the repo root and in the folder you will touch, then `README` / `CONTRIBUTING` for commands.
    Follow them over these defaults. If none exist, say so and infer commands from `package.json`, `Makefile`, `pubspec.yaml`, `go.mod` and similar.
-2. Check `git status` and the current branch. Never edit directly on `main`, `master`, `dev`, `develop`, `staging` or `trunk`; create a new feature branch for a single task, and use a worktree only when running multiple tasks in the same repo.
+2. Check `git status` and the current branch. Never edit directly on `main`, `master`, `dev`, `develop`, `staging` or `trunk`; create a new feature branch for a single task, and use a worktree only when running multiple tasks in the same repo. If already on a feature branch, continue on it when the edit belongs to the same task; otherwise ask the user before creating a new feature branch.
 3. State the scope in one line, write a plan, and wait for user approval before writing any code.
 
 While coding:
