@@ -5,7 +5,7 @@ Keep this file short; it loads into every agent's context.
 Project-specific rules live in each repo's own `AGENTS.md`.
 
 ## Working style
-- Plan before non-trivial work; build directly for small, well-understood changes.
+- Plan first: write a plan and wait for the user to review and approve it before writing or editing any code.
 - When you have enough to act, act. Don't re-derive facts already in context.
 - Lead with the shortest useful answer; expand only when asked.
 - On technical decisions, don't give much weight to development cost.
@@ -18,8 +18,8 @@ Project-specific rules live in each repo's own `AGENTS.md`.
 Before changing any code:
 1. Read the repo's own instructions first: `AGENTS.md` (or `CLAUDE.md`) at the repo root and in the folder you will touch, then `README` / `CONTRIBUTING` for commands.
    Follow them over these defaults. If none exist, say so and infer commands from `package.json`, `Makefile`, `pubspec.yaml`, `go.mod` and similar.
-2. Check `git status` and the current branch. Work on the current branch. Do not create a new branch or PR for each change; create one only when the user asks.
-3. State the scope in one line. Plan first when the change is non-trivial.
+2. Check `git status` and the current branch. Agents work only on feature branches or worktrees; never edit directly on `main`, `master`, `dev`, `develop`, `staging` or `trunk`.
+3. State the scope in one line, write a plan, and wait for user approval before writing any code.
 
 While coding:
 - Keep changes small and focused; follow the existing conventions, structure and tokens.
@@ -30,7 +30,7 @@ Before finishing:
 - Run the `verify-task` skill and base your report on its output.
 - Review your own `git diff` and remove stray edits.
 - Report what changed, what you verified (with command output) and what you did not.
-- Commit or push only if asked. Do not open a PR unless asked.
+- Every change goes through a pull request; commit, push or open a PR from your feature branch when ready/asked.
 - Never push directly or force-push to `main`, `master`, `dev`, `develop`, `staging` or `trunk`; this is blocked. Feature branches may be pushed, and force-pushed with `--force-with-lease` after a rebase.
 
 ## Missing skills
@@ -52,7 +52,7 @@ Before finishing:
 
 ## Commits
 - Conventional-commit style subjects (`feat:`, `fix:`, `chore:` ...).
-- Commit or push only when asked. Stay on the current branch; do not create new branches or PRs unless asked.
+- Work only on a feature branch or worktree, and ship every change through a pull request; commit, push or open a PR only when ready/asked.
 - Never auto-add the agent name as a co-author or `Co-Authored-By` trailer.
 - After a branch is merged or rebased into the default branch, delete it locally (`git branch -d`) and on the remote (`git push origin --delete <branch>`), then `git fetch --prune`.
   First confirm it landed (`git branch --merged <default>`, or `git cherry`, or the PR is merged). Never delete protected branches or a branch with unmerged commits or an open PR.
