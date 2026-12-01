@@ -89,6 +89,36 @@ crew new -b <branch> --profile fast "<task>"           # cheap tier for mechanic
 
 Profiles are `fast`, `standard`, `deep` or `auto`. Run `agent-route "<task>" --files N` to get a suggestion.
 
+## Milestone plans
+
+For work with dependencies, write the milestones in a `plan.json`:
+
+```json
+{
+  "run": "short-id",
+  "concurrency": 3,
+  "milestones": [
+    {"id": "api", "brief": "...", "needs": [], "tier": "standard", "why": "...",
+     "engine": "claude", "branch": "feat/x-api", "files": ["src/api/"], "verify": "bun test", "hold": false}
+  ]
+}
+```
+
+`run`, `milestones`, and each milestone's `id`, `brief`, `tier`, `why`, `branch`, `files` and `verify` are required.
+`concurrency` defaults to 3, `needs` to none, `engine` to `opencode` and `hold` to false.
+`engine` is one of `opencode`, `claude`, `codex`, `kimi`, `amp`, `commandcode` or `antigravity`.
+`files` are paths inside the repository; a glob counts as everything under the part before its first wildcard.
+Two milestones may share files only if one depends on the other, directly or through others.
+
+```bash
+crew run check plan.json    # every problem at once, or the dispatch order
+crew run status plan.json   # waiting, ready, running, held, blocked, failed or done
+```
+
+`crew run` does not dispatch or run `verify` yet: start each crewmate with `crew new`, using the milestone's branch.
+A finished crewmate therefore shows as `held` until its verification is recorded.
+Run state is kept in crew's per-repo state directory under `.runs/<run>/state.json`, never in the worktree.
+
 ## Naming Codex or Claude directly
 
 If you say "use Codex for this", the captain launches that engine headlessly in its own worktree instead of using `crew`. The worker still commits on its own branch and never pushes, and you review and ship it the same way.

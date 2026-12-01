@@ -44,3 +44,36 @@ Verify: `bun test tests/` and `make verify-agent-workflow`.
 
 ## Out of scope for phase 1
 `crew run`, autopilot, wake-up, and an `hc` worker backend.
+
+## Phase 2: plan format and states (branch `feat/crew-run-plan`, stacked on phase 1)
+
+Add the Bun/TypeScript helper `scripts/.local/bin/crew-run` and route `crew run <sub>` to it.
+
+`plan.json`:
+
+```json
+{
+  "run": "short-id",
+  "concurrency": 3,
+  "milestones": [
+    {"id": "api", "brief": "...", "needs": [], "tier": "standard", "why": "...",
+     "engine": "claude", "branch": "feat/x-api", "files": ["src/api/"], "verify": "bun test", "hold": false}
+  ]
+}
+```
+
+- Required: `run`, and per milestone `id`, `brief`, `tier` (fast, standard, deep), `why`, `branch`, `files`, `verify`.
+- Defaults: `concurrency` 3, `needs` [], `engine` opencode, `hold` false.
+- `crew run check <plan.json>` reports every problem at once and exits non-zero: missing or unknown fields, bad types,
+  duplicate id or branch, protected or invalid branch, unknown or circular `needs`, unknown engine or tier,
+  and overlapping `files` between milestones that could run in parallel (neither depends on the other).
+- On success it prints the dispatch order.
+- `crew run status <plan.json>` prints each milestone as waiting, ready, running, held, blocked, failed or done.
+  States are a pure function of the plan, recorded run state, and each crewmate's state.
+  Read crewmate state through the same logic as `crew status`; do not duplicate blocked detection.
+  Run state lives under crew's per-repo state directory, never in the worktree.
+- Done needs exit 0, not blocked, and recorded verification. Phase 2 does not run `verify`, so a finished
+  but unverified milestone shows as held.
+
+Tests: Bun tests in `tests/crew-run.test.ts` for every check and every state.
+Out of scope: dispatching, autopilot, wake-up, stacking or merging branches.

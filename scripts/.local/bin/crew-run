@@ -1,0 +1,298 @@
+#!/usr/bin/env bun
+// crew-run - check a milestone plan and report where each milestone stands.
+//
+//   crew run check <plan.json>    Report every problem in the plan, or print the dispatch order.
+//   crew run status <plan.json>   Show each milestone as waiting, ready, running, held, blocked, failed or done.
+//
+// Run state lives in <crew per-repo state>/.runs/<run>/state.json, never in the worktree.
+import fs from "node:fs";
+import path from "node:path";
+
+const TIERS = ["fast", "standard", "deep"];
+const ENGINES = ["opencode", "claude", "codex", "kimi", "amp", "commandcode", "antigravity"];
+const PLAN_FIELDS = ["run", "concurrency", "milestones"];
+const MILESTONE_REQUIRED = ["id", "brief", "tier", "why", "branch", "files", "verify"];
+const MILESTONE_FIELDS = [...MILESTONE_REQUIRED, "needs", "engine", "hold"];
+// Run ids and milestone ids end up in paths and table columns. A leading dot would escape or hide them.
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export type Milestone = {
+  id: string; brief: string; needs: string[]; tier: string; why: string; engine: string;
+  branch: string; files: string[]; verify: string; hold: boolean;
+};
+export type Plan = { run: string; concurrency: number; milestones: Milestone[] };
+/** `commit` is the branch tip that was verified; a later commit needs verifying again. */
+export type RunRecord = { milestones: Record<string, { verify?: "passed" | "failed"; commit?: string }> };
+/** One crewmate as `crew state` reports it. `tip` is empty once the branch is gone. */
+export type Crewmate = { state: string; ahead: string; reason: string; tip: string };
+export type State = "waiting" | "ready" | "running" | "held" | "blocked" | "failed" | "done";
+export type MilestoneState = { id: string; branch: string; state: State; detail: string };
+
+type Json = Record<string, unknown>;
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+const isTextList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText);
+
+function branchProblem(branch: string): string | undefined {
+  const quiet = { stdout: "ignore", stderr: "ignore" } as const;
+  const valid = !branch.startsWith("-") && branch !== "HEAD"
+    && Bun.spawnSync(["git", "check-ref-format", `refs/heads/${branch}`], quiet).exitCode === 0;
+  if (!valid) return `invalid branch '${branch}'`;
+  // The same guard `crew new` uses, so a plan that passes can be dispatched.
+  const guard = path.join(path.dirname(fs.realpathSync(import.meta.path)), "guard-default-branch");
+  if (Bun.spawnSync([guard, "check-branch", branch], quiet).exitCode !== 0) return `protected branch '${branch}'`;
+}
+
+// The names crew (state directory) and git-wt (worktree directory) derive from a branch.
+const derivedNames = (branch: string) => [`state:${branch.replace(/[/.:]/g, "_")}`, `worktree:${branch.replaceAll("/", "-")}`];
+
+// The directory or file a `files` entry can touch, as path segments. A glob is cut at its
+// first wildcard, which errs toward reporting an overlap. An empty list is the whole repo.
+function scope(file: string): string[] {
+  const parts = path.posix.normalize(file).split("/").filter((p) => p !== "" && p !== ".");
+  const glob = parts.findIndex((p) => /[*?{]/.test(p));
+  return glob < 0 ? parts : parts.slice(0, glob);
+}
+const outsideRepo = (file: string) => path.posix.isAbsolute(file) || file.split("/").includes("..");
+const contains = (a: string[], b: string[]) => a.every((part, i) => b[i] === part);
+const overlaps = (a: string, b: string) => contains(scope(a), scope(b)) || contains(scope(b), scope(a));
+
+/** One example of each dependency cycle found. */
+function findCycles(needs: Map<string, string[]>) {
+  const cycles: string[] = [];
+  const stack: string[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    const at = stack.indexOf(id);
+    if (at >= 0) { cycles.push([...stack.slice(at), id].join(" -> ")); return; }
+    if (seen.has(id)) return;
+    stack.push(id);
+    for (const need of needs.get(id)!) if (needs.has(need)) visit(need);
+    stack.pop();
+    seen.add(id);
+  };
+  for (const id of needs.keys()) visit(id);
+  return cycles;
+}
+
+// Earliest wave first, plan order within a wave. Only called on a graph without cycles.
+function dispatchOrder(needs: Map<string, string[]>) {
+  const done = new Set<string>();
+  while (done.size < needs.size) {
+    const wave = [...needs.keys()].filter((id) => !done.has(id) && needs.get(id)!.every((need) => done.has(need)));
+    for (const id of wave) done.add(id);
+  }
+  return [...done];
+}
+
+function dependsOn(needs: Map<string, string[]>, from: string, target: string, seen = new Set<string>()): boolean {
+  if (seen.has(from)) return false;
+  seen.add(from);
+  return (needs.get(from) ?? []).some((need) => need === target || dependsOn(needs, need, target, seen));
+}
+
+/** Validate a parsed plan.json. `plan` is set only when there are no problems. */
+export function checkPlan(input: unknown): { problems: string[]; plan?: Plan; order: string[] } {
+  const problems: string[] = [];
+  const fail = () => ({ problems, order: [] });
+  if (!isObject(input)) { problems.push("plan must be an object"); return fail(); }
+
+  for (const key of Object.keys(input)) if (!PLAN_FIELDS.includes(key)) problems.push(`unknown field '${key}'`);
+  for (const key of ["run", "milestones"]) if (!(key in input)) problems.push(`missing field '${key}'`);
+  const { run, concurrency = 3, milestones } = input;
+  if ("run" in input && !(typeof run === "string" && NAME.test(run))) {
+    problems.push("'run' must use only letters, digits, '.', '_' and '-', starting with a letter or digit");
+  }
+  if (!(Number.isInteger(concurrency) && (concurrency as number) > 0)) problems.push("'concurrency' must be a positive integer");
+  if (!("milestones" in input)) return fail();
+  if (!Array.isArray(milestones) || !milestones.length) {
+    problems.push("'milestones' must be a non-empty array");
+    return fail();
+  }
+
+  // Keeps whatever is well typed, so the cross-milestone checks still run on a partly bad plan.
+  const parsed: { label: string; id?: string; branch?: string; needs: string[]; files: string[] }[] = [];
+  milestones.forEach((m, index) => {
+    if (!isObject(m)) { problems.push(`milestone ${index + 1} must be an object`); return; }
+    const label = isText(m.id) ? `'${m.id}'` : `${index + 1}`;
+    const bad = (message: string) => problems.push(`milestone ${label}: ${message}`);
+    for (const key of Object.keys(m)) if (!MILESTONE_FIELDS.includes(key)) bad(`unknown field '${key}'`);
+    for (const key of MILESTONE_REQUIRED) if (!(key in m)) bad(`missing field '${key}'`);
+    for (const key of ["id", "brief", "tier", "why", "branch", "verify", "engine"]) {
+      if (key in m && !isText(m[key])) bad(`'${key}' must be a non-empty string`);
+    }
+    if (isText(m.id) && !NAME.test(m.id)) bad("'id' must use only letters, digits, '.', '_' and '-', starting with a letter or digit");
+    if (isText(m.tier) && !TIERS.includes(m.tier)) bad(`unknown tier '${m.tier}' (use ${TIERS.join(", ")})`);
+    if (isText(m.engine) && !ENGINES.includes(m.engine)) bad(`unknown engine '${m.engine}' (use ${ENGINES.join(", ")})`);
+    if ("needs" in m && !isTextList(m.needs)) bad("'needs' must be an array of strings");
+    if ("hold" in m && typeof m.hold !== "boolean") bad("'hold' must be true or false");
+    if ("files" in m && !(isTextList(m.files) && m.files.length)) bad("'files' must be a non-empty array of strings");
+    const files = isTextList(m.files) ? m.files : [];
+    for (const file of files) if (outsideRepo(file)) bad(`file '${file}' must be a relative path inside the repository`);
+    if (isText(m.branch)) {
+      const problem = branchProblem(m.branch);
+      if (problem) bad(problem);
+    }
+    parsed.push({
+      label,
+      id: isText(m.id) ? m.id : undefined,
+      branch: isText(m.branch) ? m.branch : undefined,
+      needs: isTextList(m.needs) ? m.needs : [],
+      files: files.filter((file) => !outsideRepo(file)),
+    });
+  });
+
+  const needs = new Map<string, string[]>();
+  const branches: string[] = [];
+  const names = new Map<string, string>();
+  for (const m of parsed) {
+    if (m.id) {
+      if (needs.has(m.id)) problems.push(`duplicate id '${m.id}'`);
+      needs.set(m.id, [...(needs.get(m.id) ?? []), ...m.needs]);
+    }
+    if (!m.branch) continue;
+    if (branches.includes(m.branch)) { problems.push(`duplicate branch '${m.branch}'`); continue; }
+    branches.push(m.branch);
+    const clashes = new Set(derivedNames(m.branch).map((name) => names.get(name)).filter((other) => other !== undefined));
+    for (const other of clashes) problems.push(`branches '${other}' and '${m.branch}' collide in crew state or worktree names`);
+    for (const name of derivedNames(m.branch)) names.set(name, m.branch);
+  }
+  for (const m of parsed) {
+    for (const need of m.needs) if (!needs.has(need)) problems.push(`milestone ${m.label}: needs unknown milestone '${need}'`);
+  }
+  for (const cycle of findCycles(needs)) problems.push(`circular needs: ${cycle}`);
+
+  parsed.forEach((a, i) => {
+    for (const b of parsed.slice(i + 1)) {
+      if (!a.id || !b.id || a.id === b.id || dependsOn(needs, a.id, b.id) || dependsOn(needs, b.id, a.id)) continue;
+      const shared = a.files.flatMap((x) => b.files.filter((y) => overlaps(x, y)).map((y) => (x === y ? x : `${x} and ${y}`)));
+      if (shared.length) problems.push(`milestones ${a.label} and ${b.label} overlap (${shared.join(", ")}) and could run in parallel`);
+    }
+  });
+
+  if (problems.length) return fail();
+  return {
+    problems,
+    order: dispatchOrder(needs),
+    plan: {
+      run: run as string,
+      concurrency: concurrency as number,
+      milestones: (milestones as Json[]).map((m) => ({ needs: [], engine: "opencode", hold: false, ...m }) as Milestone),
+    },
+  };
+}
+
+// A milestone's own state, or null when it has not been dispatched.
+function ownState(crewmate: Crewmate | undefined, record: RunRecord["milestones"][string] | undefined): [State, string] | null {
+  const current = !crewmate?.tip || record?.commit === crewmate.tip;
+  const verify = current ? record?.verify : undefined;
+  if (!crewmate || crewmate.state === "none") return verify === "passed" ? ["done", ""] : null;
+  const { state, ahead, reason } = crewmate;
+  if (state === "running" || state === "interactive") return ["running", ""];
+  if (state === "blocked") return ["blocked", reason];
+  if (state === "exited") return ["failed", "session ended without an exit code"];
+  if (state.startsWith("done:")) {
+    if (state !== "done:0") return ["failed", `exit ${state.slice(5)}`];
+    if (verify === "failed") return ["failed", "verification failed"];
+    if (ahead === "0") return ["held", "finished without a commit"];
+    return verify === "passed" ? ["done", ""] : ["held", "finished, not verified"];
+  }
+  // stop and cleanup overwrite the exit status, so only the record can still prove completion.
+  if (verify === "passed") return ["done", ""];
+  return ["held", state === "?" ? "crewmate state is unreadable" : `${state} before verification`];
+}
+
+/** Pure: the plan, the recorded run state and each crewmate (keyed by milestone id) decide every state. */
+export function milestoneStates(plan: Plan, record: RunRecord, crewmates: Record<string, Crewmate>): MilestoneState[] {
+  const own = new Map(plan.milestones.map((m) => [m.id, ownState(crewmates[m.id], record.milestones[m.id])]));
+  return plan.milestones.map((m) => {
+    let result = own.get(m.id);
+    if (!result) {
+      const pending = m.needs.filter((need) => own.get(need)?.[0] !== "done");
+      if (pending.length) result = ["waiting", `needs ${pending.join(", ")}`];
+      else result = m.hold ? ["held", "hold set by plan"] : ["ready", ""];
+    }
+    return { id: m.id, branch: m.branch, state: result[0], detail: result[1] };
+  });
+}
+
+function command(args: string[]): string {
+  const r = Bun.spawnSync(args, { stdout: "pipe", stderr: "pipe" });
+  if (r.exitCode !== 0) throw new Error(r.stderr.toString().trim() || `${args.join(" ")} exited ${r.exitCode}`);
+  return r.stdout.toString();
+}
+
+function readRecord(file: string): RunRecord {
+  if (!fs.existsSync(file)) return { milestones: {} };
+  let record: unknown;
+  try {
+    record = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new Error(`cannot read run state ${file}: ${(error as Error).message}`);
+  }
+  if (!isObject(record) || !isObject(record.milestones)) throw new Error(`run state ${file} has no 'milestones' object`);
+  return record as RunRecord;
+}
+
+// Crewmate state comes from crew itself, so blocked detection has one implementation.
+function readCrewmate(crew: string, branch: string): Crewmate {
+  const [state, ahead, ...reason] = command([crew, "state", branch]).replace(/\n$/, "").split("\t");
+  const tip = Bun.spawnSync(["git", "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { stdout: "pipe" });
+  return { state, ahead, reason: reason.join(" "), tip: tip.stdout.toString().trim() };
+}
+
+function loadPlan(file: string) {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    throw new Error(`cannot read ${file}: ${(error as Error).message}`);
+  }
+  let input: unknown;
+  try {
+    input = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${file} is not valid JSON: ${(error as Error).message}`);
+  }
+  const result = checkPlan(input);
+  if (!result.plan) throw new Error([`${file} has ${result.problems.length} problem(s):`, ...result.problems.map((p) => `  - ${p}`)].join("\n"));
+  return { plan: result.plan, order: result.order };
+}
+
+function check(file: string) {
+  const { plan, order } = loadPlan(file);
+  console.log(`OK: ${plan.run}, ${order.length} milestone(s), concurrency ${plan.concurrency}\nDispatch order:`);
+  order.forEach((id, i) => {
+    const m = plan.milestones.find((x) => x.id === id)!;
+    console.log(`${i + 1}. ${id} (${m.branch})${m.needs.length ? ` after ${m.needs.join(", ")}` : ""}${m.hold ? " [hold]" : ""}`);
+  });
+}
+
+function status(file: string) {
+  const { plan } = loadPlan(file);
+  const crew = path.join(path.dirname(fs.realpathSync(import.meta.path)), "crew");
+  const record = readRecord(path.join(command([crew, "state-dir"]), ".runs", plan.run, "state.json"));
+  const crewmates = Object.fromEntries(plan.milestones.map((m) => [m.id, readCrewmate(crew, m.branch)]));
+  const rows = [
+    ["MILESTONE", "STATE", "BRANCH", "DETAIL"],
+    ...milestoneStates(plan, record, crewmates).map((m) => [m.id, m.state, m.branch, m.detail]),
+  ];
+  const widths = [0, 1, 2].map((i) => Math.max(...rows.map((row) => row[i].length)));
+  for (const row of rows) console.log([...widths.map((w, i) => row[i].padEnd(w)), row[3]].join("  ").trimEnd());
+}
+
+if (import.meta.main) {
+  const [sub, file, ...rest] = process.argv.slice(2);
+  const run = sub === "check" ? check : sub === "status" ? status : undefined;
+  if (!run || !file || rest.length) {
+    const help = !sub || ["help", "-h", "--help"].includes(sub);
+    (help ? console.log : console.error)("usage: crew run check <plan.json>\n       crew run status <plan.json>");
+    process.exit(help ? 0 : 2);
+  }
+  try {
+    run(file);
+  } catch (error) {
+    console.error(`crew run: ${(error as Error).message}`);
+    process.exit(1);
+  }
+}

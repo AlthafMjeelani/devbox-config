@@ -26,6 +26,10 @@
 #   crew attach <branch>          Attach/switch to a crewmate's session/workspace.
 #   crew stop <branch>           Stop the session and retain worktree and logs.
 #   crew cleanup <branch>        Remove a clean, integrated worker worktree and branch.
+#   crew run check <plan.json>    Validate a milestone plan and print the dispatch order.
+#   crew run status <plan.json>   Show each milestone's state.
+#   crew state <branch>           Print one crewmate's state as: state<TAB>commits<TAB>blocked reason.
+#   crew state-dir                Print this repo's crew state directory.
 #   crew help                     Show this help.
 #
 # crew is scoped per repository: sessions and state are namespaced by a repo key (stable
@@ -694,6 +698,23 @@ cmd_status() {
 	[ "$any" = 1 ] || printf '(no crewmates)\n'
 }
 
+# Machine-readable form of one status row, so other tools read state exactly as status does.
+cmd_state() {
+	[ "$#" -eq 1 ] || die "usage: crew state <branch>"
+	local sdir wt ahead='?'
+	require_repo
+	sdir=$(state_dir_for "$1")
+	check_state_branch "$sdir" "$1"
+	if [ ! -f "$sdir/branch" ]; then
+		printf 'none\t?\t\n'
+		return
+	fi
+	read_state "$sdir"
+	wt=$(cat "$sdir/worktree" 2>/dev/null || true)
+	[ ! -d "$wt" ] || ahead=$(commits_ahead "$wt" "$sdir")
+	printf '%s\t%s\t%s\n' "$STATE" "$ahead" "${STATE_REASON//$'\t'/ }"
+}
+
 cmd_logs() {
 	local follow=0 branch=""
 	while [ $# -gt 0 ]; do
@@ -900,6 +921,9 @@ main() {
 	case "$sub" in
 		new)            cmd_new "$@" ;;
 		status|st)      cmd_status "$@" ;;
+		run)            exec "$SCRIPT_DIR/crew-run" "$@" ;;
+		state)          cmd_state "$@" ;;
+		state-dir)      repo_state_dir ;;
 		logs|log)       cmd_logs "$@" ;;
 		watch)          cmd_watch "$@" ;;
 		ls|list)        cmd_ls "$@" ;;
