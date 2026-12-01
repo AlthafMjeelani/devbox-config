@@ -181,10 +181,19 @@ describe("crew new documentation", () => {
   });
 
   test("never documents dispatch without a branch", () => {
-    for (const file of ["scripts/.local/bin/crew", "agents/skills/crew/SKILL.md", "docs/MULTI-AGENT-FLOW.md"]) {
+    const files = [
+      "scripts/.local/bin/crew",
+      "agents/skills/crew/SKILL.md",
+      "agents/skills/model-routing/SKILL.md",
+      "docs/MULTI-AGENT-FLOW.md",
+      "README.md",
+    ];
+    for (const file of files) {
       const text = readFileSync(join(repo, file), "utf8");
-      const calls = text.split("\n").filter((line) => /crew new\b[^`]*["<]/.test(line));
-      expect({ file, missing: calls.filter((line) => !/crew new .*(-b|--branch)[ >]/.test(line)) }).toEqual({ file, missing: [] });
+      // Each call is checked on its own: one line can show several.
+      const calls = [...text.matchAll(/crew new\b(?:(?!crew new)[^`\n])*/g)].map(([call]) => call);
+      const missing = calls.filter((call) => /["<]/.test(call) && !/ (-b|--branch)[ >]/.test(call));
+      expect({ file, missing }).toEqual({ file, missing: [] });
       expect(text).not.toMatch(/AI-named|names each branch|force a branch name/i);
     }
   });

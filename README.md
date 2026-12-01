@@ -82,7 +82,7 @@ Build several independent changes in parallel. You talk to one agent, the captai
 
 ```text
 You:      Build these two in parallel with crew: 1) dark mode toggle  2) fix login redirect
-Captain:  crew new "<brief 1>"   crew new "<brief 2>"      (one branch and worktree each)
+Captain:  crew new -b feat-dark-mode "<brief 1>"   crew new -b fix-login "<brief 2>"      (one branch and worktree each)
 You:      crew status   crew attach <branch>   crew logs <branch> -f
 You:      review each branch, then /ship-gate               (pushes the branch, opens a draft PR)
 You:      crew cleanup <branch>                             (after it is merged)
