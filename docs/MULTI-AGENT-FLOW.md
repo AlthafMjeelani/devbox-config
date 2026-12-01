@@ -40,11 +40,11 @@ Goal: add a dark mode toggle and fix the login redirect bug, in the same repo.
 3. **The captain splits and dispatches.** For each task it writes a short brief (goal, acceptance criteria, files it may touch, test command) and runs:
 
    ```bash
-   crew new "<brief for dark mode>"
-   crew new "<brief for login fix>"
+   crew new -b feat-dark-mode "<brief for dark mode>"
+   crew new -b fix-login-redirect "<brief for login fix>"
    ```
 
-   Crew names each branch from the task and prints it (`-> branch: feat-dark-mode`). The captain tells you each branch and where to watch it.
+   The captain picks each branch name; `-b` is required. It tells you each branch and where to watch it.
 
 4. **Watch, or step away.** The captain stops after dispatch and reports when you ask.
 
@@ -61,7 +61,7 @@ Goal: add a dark mode toggle and fix the login redirect bug, in the same repo.
    git diff main...<branch>
    ```
 
-   A crewmate that is stuck prints `BLOCKED: <reason>` and stops. Answer it, then re-run with `crew new -b <branch> --resume "<follow-up>"`.
+   A crewmate that is stuck prints `BLOCKED: <reason>` on its own line and stops; `crew status` and `crew watch` then show it as blocked, even if it exited 0. Answer it, then re-run with `crew new -b <branch> --resume "<follow-up>"`.
 
 6. **Ship each branch separately.** From the branch's worktree:
 
@@ -82,9 +82,9 @@ Goal: add a dark mode toggle and fix the login redirect bug, in the same repo.
 ## Choose the engine and model
 
 ```bash
-crew new --codex "<task>"                  # use Codex for this crewmate
-crew new --claude --profile deep "<task>"  # use Claude with the deep tier
-crew new --profile fast "<task>"           # cheap tier for mechanical edits
+crew new -b <branch> --codex "<task>"                  # use Codex for this crewmate
+crew new -b <branch> --claude --profile deep "<task>"  # use Claude with the deep tier
+crew new -b <branch> --profile fast "<task>"           # cheap tier for mechanical edits
 ```
 
 Profiles are `fast`, `standard`, `deep` or `auto`. Run `agent-route "<task>" --files N` to get a suggestion.

@@ -9,12 +9,11 @@
 #
 # Usage:
 #   crew new -b <branch> <task...>            Create a worktree + session/workspace and launch an agent.
-#                                   The branch is AI-named from the task (printed as
-#                                   "-> branch: ..."); no need to invent a name.
+#                                   The branch is required; crew does not name it for you.
 #                                   A task always runs headlessly, implements + commits,
 #                                   then exits.
 #                                   No task -> interactive agent TUI in the worktree.
-#                                 Flags: -b/--branch <name> (explicit branch), --resume,
+#                                 Flags: -b/--branch <name> (required), --resume,
 #                                        --attach (jump to it), --claude, --codex, --kimi, --amp,
 #                                        --commandcode,
 #                                        --headless (accepted for compatibility; tasked runs
@@ -93,7 +92,7 @@ crewmate_alive() {
 
 PREFIX="crew_"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/crew"
-TASK_SUFFIX="You are a crewmate assigned by the captain. Complete this task yourself and report questions, blockers, and results to the captain. Do not use sudo, rewrite history, access unrelated files or secrets, deploy, or perform other outward-facing actions. When done, commit your work on this branch with a Conventional-commit message and report the changed paths and verification. Do not push. If blocked, print BLOCKED: <reason> and stop."
+TASK_SUFFIX="You are a crewmate assigned by the captain. Complete this task yourself and report questions, blockers, and results to the captain. Do not use sudo, rewrite history, access unrelated files or secrets, deploy, or perform other outward-facing actions. When done, commit your work on this branch with a Conventional-commit message and report the changed paths and verification. Do not push. If blocked, print BLOCKED: <reason> on its own line and stop."
 KIMI_TASK_SUFFIX="Do not use sudo, rewrite Git history, delete the worktree, or perform any other destructive or outward-facing action."
 AMP_TASK_SUFFIX="$KIMI_TASK_SUFFIX"
 COMMANDCODE_TASK_SUFFIX="$KIMI_TASK_SUFFIX"
@@ -199,7 +198,8 @@ claude_headless_command() {
 }
 
 task_with_guardrails() {
-	local engine="$1" task="$2" full="$task. $TASK_SUFFIX"
+	local engine="$1" task="$2"
+	local full="$task. $TASK_SUFFIX"
 	case "$engine" in
 		kimi) full="$full $KIMI_TASK_SUFFIX" ;;
 		amp)  full="$full $AMP_TASK_SUFFIX" ;;
@@ -311,6 +311,57 @@ require_repo() {
 repo_state_dir() { require_repo; printf '%s/%s' "$STATE_DIR" "$REPO_KEY"; }
 state_dir_for()  { printf '%s/%s' "$(repo_state_dir)" "$(sanitize "$1")"; }
 session_name()   { require_repo; printf '%s%s_%s' "$PREFIX" "$REPO_KEY" "$(sanitize "$1")"; }
+
+# A worker reports a blocker on its own line. Engines may echo the prompt (which names the
+# marker) or print text that mentions it, so only a line that starts with the marker and is
+# not part of the prompt counts. Prints the reason.
+blocked_report() {
+	local sdir="$1" prompt line report esc=$'\033'
+	[ -f "$sdir/log" ] || return 1
+	prompt=$(task_with_guardrails "$(cat "$sdir/engine" 2>/dev/null || true)" "$(cat "$sdir/task" 2>/dev/null || true)")
+	while IFS= read -r line; do
+		report="BLOCKED:${line#*BLOCKED:}"
+		report="${report%"${report##*[![:space:]]}"}"
+		case "$prompt" in *"$report"*) continue ;; esac
+		report="${report#BLOCKED:}"
+		# Drop the markdown decoration left between the marker and the reason.
+		printf '%s' "${report#"${report%%[![:space:]*_]*}"}"
+		return 0
+	done < <(tr -d '\r' < "$sdir/log" | sed "s/$esc\[[0-9;]*m//g" \
+		| grep -aE '^[[:space:]]*((•|●|⏺|[-*>#_`])+[[:space:]]*)*BLOCKED:')
+	return 1
+}
+
+# The one reading of a crewmate's state, shared by status and watch. Sets STATE (running,
+# interactive, blocked, done:N, exited, stopped, cleaned), STATE_AGENT (herdr's live agent
+# detection) and STATE_REASON (why it is blocked).
+read_state() {
+	local sdir="$1" ws out
+	STATE=$(cat "$sdir/status" 2>/dev/null || echo '?')
+	STATE_AGENT=""
+	STATE_REASON=""
+	if [ "$(backend_for "$sdir")" = herdr ]; then
+		ws=$(cat "$sdir/workspace_id" 2>/dev/null || true)
+		if [ -n "$ws" ] && out=$(herdr workspace get "$ws" 2>/dev/null); then
+			STATE_AGENT=$(printf '%s' "$out" | jq -r '.result.workspace.agent_status // empty' 2>/dev/null) || STATE_AGENT=""
+			[ "$STATE_AGENT" != unknown ] || STATE_AGENT=""
+		else
+			case "$STATE" in running|interactive) STATE=exited ;; esac
+		fi
+	elif [[ "$STATE" = running || "$STATE" = interactive ]] && ! crewmate_alive "$sdir"; then
+		# The session is gone, so the crewmate crashed or was killed.
+		STATE=exited
+	fi
+	case "$STATE" in
+		running|done:*|exited)
+			if STATE_REASON=$(blocked_report "$sdir"); then STATE=blocked; return 0; fi ;;
+	esac
+	# A finished run is judged by its exit code and report, not by herdr's screen detection.
+	if [[ "$STATE" = running || "$STATE" = interactive ]] && [ "$STATE_AGENT" = blocked ]; then
+		STATE=blocked
+		STATE_REASON="agent is waiting on a permission/decision"
+	fi
+}
 
 # Echo each crewmate state dir, one per line. Arg "all" spans every repo; otherwise the
 # current repo only.
@@ -532,6 +583,9 @@ cmd_new() {
 		printf '%s\n' "$base" > "$sdir/base"
 		printf '%s\n' "$backend" > "$sdir/backend"
 
+		# A resumed crewmate must not be judged by the previous run's output.
+		[ -z "$task" ] || rm -f "$sdir/log"
+
 		if [ "$backend" = rex ]; then
 			rex_spawn
 		elif [ "$backend" = herdr ]; then
@@ -544,9 +598,13 @@ cmd_new() {
 				launch=$(worker_command)
 				# Wrap so we capture output to the log and record the real exit code on finish.
 				printf 'running\n' > "$sdir/status"
-				local wrapped
+				local wrapped launcher
 				wrapped="( $launch ; echo done:\$? > \"$sdir/status\" ) 2>&1 | tee \"$sdir/log\""
-				tmux send-keys -t "$name" "$wrapped" C-m
+				# A long typed command is cut off by the terminal's input line limit while
+				# the shell is still starting, so send only the path to a launcher script.
+				launcher="$sdir/run.sh"
+				printf '#!/usr/bin/env bash\n%s\n' "$wrapped" > "$launcher"
+				tmux send-keys -t "$name" "$(printf 'bash %q' "$launcher")" C-m
 			else
 				printf 'interactive\n' > "$sdir/status"
 				case "$engine" in
@@ -582,25 +640,15 @@ report_one() {
 	local branch wt status engine profile model last ahead
 	branch=$(cat "$sdir/branch" 2>/dev/null || basename "$sdir")
 	wt=$(cat "$sdir/worktree" 2>/dev/null || echo '?')
-	status=$(cat "$sdir/status" 2>/dev/null || echo '?')
 	engine=$(cat "$sdir/engine" 2>/dev/null || printf '?')
 	profile=$(cat "$sdir/profile" 2>/dev/null || printf '?')
 	model=$(cat "$sdir/model" 2>/dev/null || printf '?')
-	# A 'running' crewmate whose session is gone actually exited (crashed or killed).
-	# On herdr, enrich a live crewmate's status with herdr's agent detection
-	# (interactive/working, interactive/blocked, interactive/idle, ...).
-	if [ "$(backend_for "$sdir")" = herdr ]; then
-		local ws hout astat
-		ws=$(cat "$sdir/workspace_id" 2>/dev/null || true)
-		if [ -n "$ws" ] && hout=$(herdr workspace get "$ws" 2>/dev/null); then
-			astat=$(printf '%s' "$hout" | jq -r '.result.workspace.agent_status // empty')
-			[ -n "$astat" ] && [ "$astat" != "unknown" ] && status="$status/$astat"
-		else
-			case "$status" in running|interactive) status="exited?" ;; esac
-		fi
-	elif [[ "$status" = running || "$status" = interactive ]] && ! crewmate_alive "$sdir"; then
-		status="exited?"
-	fi
+	read_state "$sdir"
+	status="$STATE"
+	case "$STATE" in
+		exited) status="exited?" ;;
+		running|interactive) status="$STATE${STATE_AGENT:+/$STATE_AGENT}" ;;
+	esac
 	ahead=$([ -d "$wt" ] && commits_ahead "$wt" "$sdir" || printf '?')
 	# No log file (interactive crewmate) must not kill the report under pipefail.
 	last=$(tail -n1 "$sdir/log" 2>/dev/null | tr -d '\r' | cut -c1-60 || true)
@@ -711,31 +759,20 @@ cmd_watch() {
 		local d
 		while IFS= read -r d; do
 			[ -n "$d" ] || continue
-			local branch status key blocked wt ahead astat
+			local branch key wt ahead
 			branch=$(cat "$d/branch" 2>/dev/null || basename "$d")
-			status=$(cat "$d/status" 2>/dev/null || echo '?')
-			# running/interactive but the session/workspace is gone -> it exited unexpectedly
-			case "$status" in
-				running|interactive) crewmate_alive "$d" || status="exited" ;;
-			esac
-			blocked=$(grep -a -m1 'BLOCKED:' "$d/log" 2>/dev/null || true)
-			key="$status"; [ -n "$blocked" ] && key="blocked"
+			read_state "$d"
+			key="$STATE"
 			# Interactive herdr crewmates have no exit code; herdr's live agent status is
-			# the actionable signal instead (blocked -> decision needed, idle -> review).
-			if [ "$status" = "interactive" ] && [ "$(backend_for "$d")" = herdr ]; then
-				astat=$(herdr workspace get "$(cat "$d/workspace_id" 2>/dev/null)" 2>/dev/null \
-					| jq -r '.result.workspace.agent_status // "unknown"' 2>/dev/null) || astat="unknown"
-				case "$astat" in
-					blocked) key="blocked"; blocked="${blocked:-BLOCKED: agent is waiting on a permission/decision}" ;;
-					idle)    key="int-idle" ;;
-					*)       key="int-$astat" ;;
-				esac
+			# the actionable signal instead (idle -> review).
+			if [ "$STATE" = interactive ] && [ "$(backend_for "$d")" = herdr ]; then
+				key="int-${STATE_AGENT:-unknown}"
 			fi
 			# de-dup per crewmate dir (unique across repos)
 			if [ "${seen[$d]:-}" != "$key" ]; then
 				case "$key" in
 					blocked)
-						notify "crew: $branch BLOCKED" "${blocked##*BLOCKED:} - needs a decision" ;;
+						notify "crew: $branch BLOCKED" "$STATE_REASON - needs a decision" ;;
 					done:0)
 						wt=$(cat "$d/worktree" 2>/dev/null || true)
 						ahead=$([ -d "$wt" ] && commits_ahead "$wt" "$d" || printf '?')

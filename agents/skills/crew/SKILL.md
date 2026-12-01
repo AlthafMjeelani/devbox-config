@@ -62,10 +62,9 @@ Follow the host’s native delegation path in an Amp orb.
    than asking the crewmate to guess.
 3. **Dispatch** one crewmate per feature:
    ```bash
-   crew new "<self-contained task>"
-   # Or force a branch name:
    crew new -b <branch> "<self-contained task>"
    ```
+   The branch is required; use the name chosen in step 2.
    OpenCode is the default engine. Add `--claude`, `--codex`, `--kimi`, `--amp`, `--commandcode`, or
    `--antigravity` to select another engine. Kimi tasks use regular K2.7 for `fast` and `standard`, K3 for `deep`, and run
    headlessly because Kimi has no documented seeded-prompt interactive launch mode. Amp uses
