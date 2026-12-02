@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Search spaces",
+  "overlay": { "kind": "dialog", "width": 680, "height": 460 },
+  "palette": [
+    {
+      "title": "Search project spaces",
+      "command": "mod.open",
+      "args": { "name": "space-search" },
+      "words": "fzf folder project space switch open"
+    }
+  ]
+}

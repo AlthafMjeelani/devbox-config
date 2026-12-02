@@ -54,6 +54,7 @@
     "ctrl-shift-n": "space.new",
     "ctrl-shift-t": "tab.new",
     "ctrl-shift-k": "mod.open:picker",
+    "ctrl-f": "mod.open:space-search",
     "ctrl-shift-p": "app.palette",
     "ctrl-,": "app.settings",
     "ctrl-shift-o": "pane.split:right",
@@ -120,6 +121,7 @@
     "ctrl-shift-c": "terminal.copy",
     "ctrl-shift-v": "terminal.paste",
     "ctrl-shift-f": "terminal.search",
+    "ctrl-f": "mod.open:space-search",
     "ctrl-v": "terminal.paste_image",
     "ctrl-shift-space": "mod.open:float-space",
     "ctrl-b c": "tab.new",
@@ -165,5 +167,8 @@
   },
   "mod:float-space": {
     "ctrl-shift-space": "mod.open:float-space"
+  },
+  "mod:space-search": {
+    "ctrl-f": "mod.open:space-search"
   }
 }
