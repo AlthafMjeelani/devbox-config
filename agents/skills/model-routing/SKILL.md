@@ -68,5 +68,5 @@ Follow the output:
 - If it says fast, do not spend the deep model on it.
 - If you override it, say so in the plan or report, with the reason.
 
-`crew new --profile auto "task"` applies it per crewmate. It uses both the tier and the effort from `agent-route`.
+`crew new -b <branch> --profile auto "task"` applies it per crewmate. It uses both the tier and the effort from `agent-route`.
 To tune routing, edit the word lists at the top of `agent-route`.
