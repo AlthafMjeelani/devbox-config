@@ -8,12 +8,15 @@ description: Orchestration step 2 - the captain runs an approved orch-plan with 
 You are the only captain.
 You dispatch, answer, verify, review and report.
 You do not write the feature code.
-Run only a plan the user approved.
-Without one, follow `orch-plan` first.
+Run only a plan whose `docs/PLAN.md` is committed with `Status: approved` and an `Approval` line.
+A chat "go" does not count. Without that commit, stop and follow `orch-plan`.
+The full flow is in the `dev-flow` skill.
 
 ## 1. Check the ground
 
-- Read the plan in `~/.local/state/orch/<repo-name>/<run-id>/plan.md`.
+- Read `docs/PLAN.md` on the task branch and confirm the committed `Approval` line.
+  Record the plan's commit hash in the run log.
+- Run state lives in `~/.local/state/orch/<repo-name>/<run-id>/`, outside the repo. Never write run state into the repo.
 - `echo $HC_TERMINAL_ID` must print your address.
   If it is empty you are not inside Herdr: say so and use the `crew` skill instead.
 - Herdr here is `hc` (herdr-core), not the old `herdr` command.
@@ -65,7 +68,7 @@ Do not push, start other agents, install the change into the live system, or tou
 Report with: hc send <captain address> "<done, question or blocker; changed files; verify output>"
 ```
 
-Set `status: running` in the plan.
+Set `status: running` in the run log.
 Tell the user the worker's name and `hc attach <id>`.
 
 ## 3. Wait without polling
@@ -107,7 +110,7 @@ hc run --bg --name <id>-review --cwd <worktree> claude "Review only the diff <ba
 
 Send real problems back to the milestone's worker, then verify again.
 
-Only then set `status: done` and dispatch whatever became ready.
+Only then set `status: done` in the run log and dispatch whatever became ready.
 Other states are `waiting`, `running`, `held`, `blocked` and `failed`.
 
 ## 6. Finish
@@ -119,16 +122,17 @@ Report, in plain words:
 - Open questions and choices the workers made.
 - The order to merge the branches, parents first.
 
-Open pull requests only when the user asks, one per branch, with a child's base set to its parent's branch.
+Do not push or open pull requests until the developer gives Gate 2 authorization. Then follow `ship-gate` (or `dev-flow` step 6), one pull request per task branch, with a human approval required before merge.
 A person merges them.
 Keep worker terminals until the user is done with them, then `hc kill <id>` and `hc rm <id>`.
 
 ## Resume
 
-A new session reads the plan, then checks `git worktree list`, `git log` and `hc ls`.
+A new session reads the run log and `docs/PLAN.md`, then checks `git worktree list`, `git log` and `hc ls`.
 Never dispatch a milestone twice: look for its branch and terminal first.
 
 ## Never
 
 - Never push to `main`, `master`, `dev`, `develop`, `staging` or `trunk`, force-push them, or merge a pull request.
 - Never let a worker start other agents.
+- Never push or open a pull request without the developer's Gate 2 authorization for that exact branch and text.

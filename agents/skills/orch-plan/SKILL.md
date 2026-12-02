@@ -8,8 +8,9 @@ description: Orchestration step 1 - the current agent becomes the only captain a
 You are the captain, and the only one.
 You plan, dispatch and review.
 You do not write the feature code.
-This step ends with a plan and a question.
+This step ends with a committed `docs/PLAN.md` and a request for the developer's approval.
 It never starts workers.
+The full flow and its gates are in the `dev-flow` skill.
 
 ## 1. Read before planning
 
@@ -57,11 +58,14 @@ Rules for the set:
 
 ## 4. Save and show the plan
 
-Save it outside the repo, so a new session can resume:
-`~/.local/state/orch/<repo-name>/<run-id>/plan.md`.
+The plan is `docs/PLAN.md` on the task branch, in the format of the `dev-flow` skill.
+Create a feature branch first if you are on a protected branch.
 
-Start the file with the request, the mode, the base commit (`git rev-parse HEAD`) and the concurrency.
-Then one section per milestone with the fields above, and a `status:` line set to `waiting`.
+- Start with `Status: draft`, the base commit (`git rev-parse HEAD`), the mode and the concurrency.
+- One section per milestone with the fields above.
+- Commit it as `docs: add plan for <task>`. Do not push it.
+- Leave the `Approval` section empty until the developer approves.
+- Keep run state (worker names, statuses) in `~/.local/state/orch/<repo-name>/<run-id>/`, outside the repo.
 
 Show the user:
 
@@ -69,14 +73,16 @@ Show the user:
 2. A table of milestones: id, what, needs, tier, verify.
 3. The dispatch order.
 4. The exact `verify` commands, because the captain will run them.
-5. Risks and anything you could not check.
+5. Risks, open questions and anything you could not check.
+6. The path to `docs/PLAN.md`, so they can review it on the branch.
 
-Then stop and wait for "go".
-A change to the plan means showing it again.
-After "go", follow the `orch-run` skill.
+Then stop. This is GATE 1: the developer approves the plan in the repo.
+A change to the plan means editing `docs/PLAN.md`, setting `Status: draft` again, and showing it again.
+Dispatch happens only after the developer's approval is committed as `Status: approved`; then follow the `orch-run` skill.
 
 ## Never
 
 - Never push to a protected branch or merge a pull request, even if asked.
   Offer the branches and pull requests instead; a person merges them.
 - Never put secrets in the plan.
+- Never dispatch on a chat "go" alone. Only a committed `Status: approved` in `docs/PLAN.md` unlocks dispatch.

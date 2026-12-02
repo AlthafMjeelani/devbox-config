@@ -35,7 +35,9 @@ gate run --ship    # verify and publish a draft PR with authorization
 
 ## Rules
 - Commit your work first; the gate validates commits, not the dirty tree.
-- Use `--ship` only when the user authorizes publishing.
+- Run `gate run` (verify only) freely. Run `gate run --ship` only after the developer's GATE 2 authorization for this branch and this PR text, as defined in the `dev-flow` skill.
+- Shipping is a draft PR. A human approves it (GATE 3) and merges on GitHub. Never auto-merge. `GATE_WATCH_CI` only reports check results; it never merges.
+- Before `--ship`, show the developer the branch, the commit list, the verify output and the PR text. Then wait for "ship it" or equivalent.
 - In headless mode, unresolved `ask_user` findings must fail closed before any push or PR creation. Do not downgrade them to informational in a shipping run.
 - Never bypass the gate to push a failing branch. If it escalates, fix the reported
   failures (or the kept worktree) and re-run. No yolo.
