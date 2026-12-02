@@ -1,8 +1,11 @@
 #!/usr/bin/env bun
 // agent-route - pick the model tier and reasoning effort for a task, for any agent.
 //
-//   agent-route "task description" [--files N] [--engine codex|claude|opencode|pi|all] [--json]
+//   agent-route "task description" [--files N] [--engine claude|codex|agy|all] [--json]
 //   agent-route --tier "task"      Print only the tier (fast|standard|deep); used by `crew --profile auto`.
+//   agent-route --effort "task"    Print only the effort (low|medium|high); used by `crew --profile auto`.
+// Engines: claude, codex and agy (Antigravity) are the supported ones; `all` prints those three.
+// opencode and pi still have launchers for an explicit --engine, but are not in `all`.
 //
 // Default is cheap: low effort. It escalates only on risk or size signals (security, auth, payments,
 // migrations, concurrency, architecture, many files). Tune the word lists below.
@@ -52,11 +55,15 @@ function modelFor(engine: string, tier: Tier, field: "model" | "effort" = "model
 }
 
 const LAUNCHERS: Record<string, (model: string, effort: Effort) => string> = {
+  claude: (m, e) => `claude${m ? ` --model ${m}` : ""} --effort ${e}`,
   codex: (m, e) => `codex${m ? ` -m ${m}` : ""} -c model_reasoning_effort=${e}`,
-  claude: (m) => `claude${m ? ` --model ${m}` : ""}`,
+  agy: (m, e) => `agy${m ? ` --model ${m}` : ""} --effort ${e}`,
   opencode: (m) => `opencode${m ? ` --model ${m}` : ""}`,
   pi: (m, e) => `pi${m ? ` --model ${m}:${e}` : ` --thinking ${e}`}`,
 };
+
+// The engines `all` prints. agy is the Antigravity CLI; its model names come from `agent-model agy`.
+const DEFAULT_ENGINES = ["claude", "codex", "agy"];
 
 export function command(engine: string, tier: Tier, effort: Effort): string {
   if (!LAUNCHERS[engine]) throw new Error(`no launcher for engine '${engine}'`);
@@ -75,8 +82,9 @@ if (import.meta.main) {
   const task = a.filter((x, i) => !x.startsWith("--") && !skip.has(i)).join(" ");
   const r = route(task, Number(val("--files") ?? 0));
   if (a.includes("--tier")) { console.log(r.tier); process.exit(0); }
+  if (a.includes("--effort")) { console.log(r.effort); process.exit(0); }
   const eng = (val("--engine") ?? "all") as string;
-  const engines = eng === "all" ? Object.keys(LAUNCHERS) : [eng];
+  const engines = eng === "all" ? DEFAULT_ENGINES : [eng];
   const cmds = Object.fromEntries(engines.map((e) => [e, command(e, r.tier, r.effort)]));
   if (a.includes("--json")) console.log(JSON.stringify({ ...r, commands: cmds }, null, 2));
   else {

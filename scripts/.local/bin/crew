@@ -108,10 +108,33 @@ COMMANDCODE_GUARD_HOOK="$HOME/.commandcode/hooks/crew-guard.sh"
 # nothing, so raise it well past any realistic task.
 ANTIGRAVITY_PRINT_TIMEOUT="${CREW_AGY_PRINT_TIMEOUT:-4h}"
 
+# Reasoning effort for this run. `--profile auto` sets CREW_EFFORT from agent-route, so the effort
+# agent-route picked is the one that runs. A manual profile leaves CREW_EFFORT empty and uses the
+# engine's effort from tiers.json, as before.
+CREW_PROFILE="standard"
+CREW_EFFORT=""
+engine_effort() {
+	local engine="$1" profile="$2" effort="$CREW_EFFORT"
+	[ -n "$effort" ] || effort=$("$SCRIPT_DIR/agent-model" "$engine" "$profile" effort 2>/dev/null) || effort=""
+	printf '%s' "$effort"
+}
+
 codex_reasoning_flag() {
 	local effort
-	effort=$("$SCRIPT_DIR/agent-model" codex "$1" effort 2>/dev/null) || return 0
+	effort=$(engine_effort codex "$1")
 	[ -z "$effort" ] || printf '%s' "-c model_reasoning_effort=$effort"
+}
+
+claude_effort_flag() {
+	local effort
+	effort=$(engine_effort claude "$CREW_PROFILE")
+	[ -z "$effort" ] || printf '%s' "--effort $effort"
+}
+
+antigravity_effort_flag() {
+	local effort
+	effort=$(engine_effort antigravity "$CREW_PROFILE")
+	[ -z "$effort" ] || printf '%s' "--effort $effort"
 }
 
 codex_headless_command() {
@@ -170,8 +193,9 @@ claude_stream_filter() {
 }
 
 claude_headless_command() {
-	printf 'set -o pipefail; claude -p --model %q --output-format stream-json --verbose %q | jq --unbuffered -r %q' \
-		"$1" "$2" "$CLAUDE_STREAM_FILTER"
+	local effort; effort=$(claude_effort_flag)
+	printf 'set -o pipefail; claude -p --model %q%s --output-format stream-json --verbose %q | jq --unbuffered -r %q' \
+		"$1" "${effort:+ $effort}" "$2" "$CLAUDE_STREAM_FILTER"
 }
 
 task_with_guardrails() {
@@ -210,14 +234,16 @@ commandcode_interactive_command() {
 antigravity_headless_command() {
 	local bin="agy"
 	command -v agy >/dev/null 2>&1 || bin="antigravity"
-	printf 'CREW_MANAGED=1 %s -p %q --model %q --print-timeout %q' \
-		"$bin" "$2" "$1" "$ANTIGRAVITY_PRINT_TIMEOUT"
+	local effort; effort=$(antigravity_effort_flag)
+	printf 'CREW_MANAGED=1 %s -p %q --model %q --print-timeout %q%s' \
+		"$bin" "$2" "$1" "$ANTIGRAVITY_PRINT_TIMEOUT" "${effort:+ $effort}"
 }
 
 antigravity_interactive_command() {
-	local bin="agy"
+	local bin="agy" effort
 	command -v agy >/dev/null 2>&1 || bin="antigravity"
-	printf '%s --model %q' "$bin" "$1"
+	effort=$(antigravity_effort_flag)
+	printf '%s --model %q%s' "$bin" "$1" "${effort:+ $effort}"
 }
 
 should_run_headless() {
@@ -450,7 +476,9 @@ cmd_new() {
 	if [ "$profile" = auto ]; then
 		command -v agent-route >/dev/null 2>&1 || die "--profile auto needs agent-route on PATH (run: make restow)"
 		profile=$(agent-route --tier "$task")
+		CREW_EFFORT=$(agent-route --effort "$task")
 	fi
+	CREW_PROFILE="$profile"
 	local model; model=$(resolve_profile "$profile" "$engine")
 	[ "$engine" != amp ] || [ -r "$AMP_CREW_SETTINGS" ] \
 		|| die "Amp safety settings not found: $AMP_CREW_SETTINGS"

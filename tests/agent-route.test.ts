@@ -20,7 +20,25 @@ test("file count escalates", () => {
 });
 test("commands per engine", () => {
   expect(command("codex", "deep", "medium")).toBe("codex -m test-codex-deep -c model_reasoning_effort=medium");
-  expect(command("claude", "fast", "low")).toBe("claude --model test-claude-fast");
+  expect(command("claude", "fast", "low")).toBe("claude --model test-claude-fast --effort low");
+  expect(command("agy", "standard", "high")).toBe("agy --model test-antigravity-standard --effort high");
+});
+test("claude and agy end with the effort flag; codex passes it as a config key", () => {
+  expect(command("claude", "deep", "high")).toMatch(/--effort high$/);
+  expect(command("agy", "deep", "medium")).toMatch(/--effort medium$/);
+  expect(command("codex", "deep", "high")).toContain("-c model_reasoning_effort=high");
+});
+test("cli --effort prints only the effort", () => {
+  const bin = path.resolve(import.meta.dir, "../scripts/.local/bin/agent-route");
+  expect(Bun.spawnSync(["bun", bin, "--effort", "debug race condition in auth"]).stdout.toString().trim()).toBe("high");
+  expect(Bun.spawnSync(["bun", bin, "--effort", "add a settings page with a toggle"]).stdout.toString().trim()).toBe("low");
+  expect(Bun.spawnSync(["bun", bin, "--effort", "fix typo"]).stdout.toString().trim()).toBe("low");
+});
+test("default output lists only claude, codex and agy", () => {
+  const bin = path.resolve(import.meta.dir, "../scripts/.local/bin/agent-route");
+  const lines = Bun.spawnSync(["bun", bin, "fix typo"]).stdout.toString().trim().split("\n");
+  const engines = lines.slice(1).map((l) => l.trim().split(/\s+/)[0]);
+  expect(engines).toEqual(["claude", "codex", "agy"]);
 });
 test("cli --tier", () => {
   const bin = path.resolve(import.meta.dir, "../scripts/.local/bin/agent-route");
