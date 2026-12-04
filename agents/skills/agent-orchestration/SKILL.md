@@ -26,8 +26,8 @@ The output gives the mode, risk, tier and effort, and the reasons. Risk is judge
      --cwd <linked worktree or repo> --brief /abs/path/BRIEF.md
    ```
    - Add `--dry-run` first to see the exact `hc` command and model without starting anything.
-   - The launcher checks the run is active, the depth is 0, the provider is allowed, the model is configured, the budget allows the role, and writers use a linked worktree. It takes a slot, starts the agent with `hc run --bg`, confirms it is listed, then sends the brief with `hc send`.
-   - If the terminal does not register, it is stopped and the slot is freed.
+   - The launcher checks that the run is active, the provider is allowed, the caller is not itself a worker (`HC_TERMINAL_ID` is not a recorded worker), the model is configured, the budget allows the role, and writers use a linked worktree. It takes a slot, starts the agent with `hc run --bg` (the agent runs directly, not behind a wrapper), confirms it is listed, waits for the prompt, sends the brief with `hc send`, and confirms the turn started.
+   - If the terminal does not register or the turn never starts, it is stopped and the slot is freed.
 5. **Monitor** with `hc ls`, `hc read <term>` or `herdr-worker status --run <id>`. Use `hc wait` instead of polling in a loop.
 6. **Verify.** Read the diff yourself and run the checks. A worker's summary is not proof.
 7. **Gate.** Run `gate check [--risk high]` on the integrated commit. For high risk, a visible reviewer's verdict goes in with `gate review <name> pass|fail`.

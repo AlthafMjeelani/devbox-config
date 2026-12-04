@@ -152,27 +152,44 @@ describe("herdr-worker adapter", () => {
   const baseOpts = (over: Record<string, unknown> = {}) => ({
     root: path.join(tmp, "state"), policy, runId: "run-a", name: "rev-1", role: "reviewer", engine: "claude", tier: "fast",
     cwd: tmp, brief: brief(), usage: undefined, now: new Date("2026-12-04T12:00:00Z"), allowDefault: false,
-    depth: undefined, dryRun: true, ...over,
+    caller: undefined, pause: () => {}, dryRun: true, ...over,
   });
 
-  // Fake hc: a terminal named in `run` appears in `ls` once started; `listed` controls registration.
-  function fakeHc(opts: { listed?: boolean; runCode?: number } = {}) {
+  // Fake hc. A started terminal is listed (unless listed=false). `read` returns a settled screen.
+  // `send` starts a turn (turn 0 -> 1) unless submitted=false; `keys enter` then starts it.
+  function fakeHc(opts: { listed?: boolean; submitted?: boolean; keysSubmit?: boolean } = {}) {
     const calls: string[][] = [];
-    const started = new Set<string>();
-    return {
-      calls,
-      hc: {
-        run(args: string[]) {
-          calls.push(args);
-          if (args[0] === "run") { const n = args[args.indexOf("--name") + 1]; if (opts.runCode !== 1) started.add(n); return { code: opts.runCode ?? 0, stdout: "", stderr: "" }; }
-          if (args[0] === "ls") {
-            const terminals = [...started].filter(() => opts.listed !== false).map((n) => ({ address: "t9", name: n, state: "working" }));
-            return { code: 0, stdout: JSON.stringify({ terminals }), stderr: "" };
-          }
-          return { code: 0, stdout: "", stderr: "" };
-        },
+    const terms = new Map<string, { address: string; turn: number }>();
+    let addr = 0;
+    const hc = {
+      run(args: string[]) {
+        calls.push(args);
+        const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+        if (args[0] === "run") {
+          const n = args[args.indexOf("--name") + 1];
+          terms.set(n, { address: `t${10 + addr++}`, turn: 0 });
+          return ok();
+        }
+        if (args[0] === "ls") {
+          const list = [...terms.entries()].filter(() => opts.listed !== false)
+            .map(([name, t]) => ({ address: t.address, name, state: "live", turn: t.turn }));
+          return ok(JSON.stringify({ terminals: list }));
+        }
+        if (args[0] === "read") return ok("❯ prompt\n");
+        if (args[0] === "send") {
+          const t = terms.get(args[1]);
+          if (t && opts.submitted !== false) t.turn += 1;
+          return ok();
+        }
+        if (args[0] === "keys") {
+          const t = terms.get(args[1]);
+          if (t && opts.keysSubmit !== false) t.turn += 1;
+          return ok();
+        }
+        return ok();
       },
     };
+    return { calls, hc };
   }
 
   test("duplicate run ids are refused: one Captain per run", () => {
@@ -187,13 +204,39 @@ describe("herdr-worker adapter", () => {
     const { plan } = worker.planLaunch(baseOpts({ root }), undefined);
     expect(plan.argv).toEqual(["claude", "--model", "test-claude-fast", "--effort", "low"]);
     expect(plan.hc.slice(0, 8)).toEqual(["hc", "run", "--bg", "--name", "rev-1", "--cwd", tmp, "--label"]);
-    expect(plan.hc).toContain("DEVBOX_WORKER_DEPTH=1");
+    // No env wrapper: Herdr must identify the agent itself (a wrapper showed as "env" in the live smoke test).
+    expect(plan.hc).not.toContain("env");
+    expect(plan.hc.slice(-6)).toEqual(["--", ...plan.argv]);
   });
 
-  test("a nested worker is refused by depth", () => {
+  test("a launcher run from a worker terminal is refused (nested delegation)", () => {
     const root = path.join(tmp, "state");
     worker.startRun(root, "run-a");
-    expect(() => worker.planLaunch(baseOpts({ root, depth: "1" }), undefined)).toThrow(/nested delegation refused/);
+    const { hc } = fakeHc();
+    worker.planLaunch(baseOpts({ root, dryRun: false }), hc);
+    // The worker's own terminal address is HC_TERMINAL_ID inside it.
+    expect(worker.callerIsWorker(root, "t10")).toBe(true);
+    expect(() => worker.planLaunch(baseOpts({ root, caller: "t10", name: "nested" }), undefined))
+      .toThrow(/nested delegation refused/);
+    // A captain pane is not a recorded worker, so it may launch.
+    expect(worker.callerIsWorker(root, "t1")).toBe(false);
+  });
+
+  test("the Enter key is pressed once when the brief is typed but does not submit", () => {
+    const root = path.join(tmp, "state");
+    worker.startRun(root, "run-a");
+    const { hc, calls } = fakeHc({ submitted: false });
+    worker.planLaunch(baseOpts({ root, dryRun: false }), hc);
+    expect(calls.filter((c) => c[0] === "keys")).toEqual([["keys", "rev-1", "enter"]]);
+  });
+
+  test("a brief that never starts a turn stops the terminal and frees the slot", () => {
+    const root = path.join(tmp, "state");
+    worker.startRun(root, "run-a");
+    const { hc, calls } = fakeHc({ submitted: false, keysSubmit: false });
+    expect(() => worker.planLaunch(baseOpts({ root, dryRun: false }), hc)).toThrow(/turn never started; the terminal was stopped/);
+    expect(calls.some((c) => c[0] === "kill" && c[1] === "rev-1")).toBe(true);
+    expect(worker.listSlots(root)).toEqual([]);
   });
 
   test("an inactive or unknown run cannot launch", () => {
@@ -215,9 +258,14 @@ describe("herdr-worker adapter", () => {
     const { hc, calls } = fakeHc();
     const res = worker.planLaunch(baseOpts({ root, dryRun: false }), hc);
     expect(res.slot).toBe(1);
-    expect(calls.map((c) => c[0])).toEqual(["ls", "run", "ls", "send"]);
-    expect(calls[3][1]).toBe("rev-1");
-    expect(calls[3][2]).toContain("Read the assigned brief at");
+    expect(res.address).toBe("t10");
+    expect(calls[1].slice(0, 4)).toEqual(["run", "--bg", "--name", "rev-1"]);
+    const send = calls.find((c) => c[0] === "send");
+    expect(send?.[1]).toBe("rev-1");
+    expect(send?.[2]).toContain("Read the assigned brief at");
+    expect(calls.some((c) => c[0] === "keys")).toBe(false);
+    const record = JSON.parse(fs.readFileSync(path.join(root, "agent-runs", "run-a", "workers", "rev-1.json"), "utf8"));
+    expect(record.address).toBe("t10");
     expect(worker.listSlots(root).map((s: { slot: { name: string } }) => s.slot.name)).toEqual(["rev-1"]);
   });
 

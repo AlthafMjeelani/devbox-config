@@ -1,20 +1,23 @@
 #!/usr/bin/env bun
 // herdr-worker - thin launch adapter for visible, interactive delegated agents in Herdr (hc).
 // It validates the request, reserves a global worker slot, resolves the model strictly, starts the
-// agent in a visible hc terminal, confirms it is listed, and sends a compact brief. It never runs
-// headless jobs and never starts a worker from inside a worker.
+// agent in a visible hc terminal, confirms it is listed, waits for the agent's prompt, sends a compact
+// brief and confirms the turn started. It never runs headless jobs and never starts a worker from
+// inside a worker: a launcher run from a recorded worker terminal (HC_TERMINAL_ID) is refused.
 //
 //   herdr-worker start-run --run <id>                 claim a run (fails if it exists: no duplicate Captain)
 //   herdr-worker launch --run <id> --name <term> --role worker|reviewer|verifier \
-//       --engine claude|codex|agy --tier fast|standard|deep --cwd <path> --brief <file> \
+//       --engine claude|codex|agy --tier fast|standard|deep --cwd <path> --brief <abs file> \
 //       [--effort low|medium|high] [--usage-file <json>] [--allow-default] [--dry-run]
-//   --effort: normally the effort agent-route printed for the task (default low).
 //   herdr-worker status --run <id>                    list the run's terminals in Herdr
 //   herdr-worker release --name <term>                free the worker slot after the captain accepts the result
 //   herdr-worker reconcile                            drop slots whose terminal is gone
 //
-// Env: DEVBOX_STATE_DIR (default ~/.local/state/devbox), DEVBOX_WORKER_DEPTH (set on every launched worker).
-// Verified against hc 0.1.23: `hc run --bg --name --cwd --label -- <argv>`, `hc ls --all --json --label`, `hc send`.
+// --effort: normally the effort agent-route printed for the task (default low).
+// Env: DEVBOX_STATE_DIR (default ~/.local/state/devbox).
+// Verified against hc 0.1.23: `hc run --bg --name --cwd --label -- <argv>`, `hc ls --json`
+// (entries carry address, name, agent, state, turn), `hc read`, `hc send`, `hc keys`, `hc kill`,
+// and HC_TERMINAL_ID inside terminals.
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -28,12 +31,17 @@ const ENGINES = ["claude", "codex", "agy"];
 const EFFORTS = ["low", "medium", "high"];
 const RUN_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const TERM_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const READY_POLLS = 60;      // seconds to wait for the agent's screen to settle
+const READY_STABLE = 3;      // consecutive identical screens that count as ready
+const CONFIRM_POLLS = 15;    // seconds to wait for a turn to start after sending
 
 export class LaunchError extends Error {}
 
 export function stateRoot(env = process.env): string {
   return env.DEVBOX_STATE_DIR || path.join(process.env.HOME ?? os.homedir(), ".local/state/devbox");
 }
+
+const sleep = (ms: number) => Bun.sleepSync(ms);
 
 const writeJson = (file: string, data: unknown) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -60,7 +68,22 @@ export function runActive(root: string, runId: string): boolean {
   return s?.status === "active";
 }
 
-type Slot = { name: string; run: string; role: Role; cwd: string; created: string };
+// True when `terminal` (HC_TERMINAL_ID of the caller) is a worker this adapter launched.
+export function callerIsWorker(root: string, terminal: string | undefined): boolean {
+  if (!terminal) return false;
+  const runs = path.join(root, "agent-runs");
+  if (!fs.existsSync(runs)) return false;
+  for (const run of fs.readdirSync(runs)) {
+    const wdir = path.join(runs, run, "workers");
+    if (!fs.existsSync(wdir)) continue;
+    for (const f of fs.readdirSync(wdir)) {
+      if (readJson<{ address?: string }>(path.join(wdir, f))?.address === terminal) return true;
+    }
+  }
+  return false;
+}
+
+type Slot = { name: string; address?: string; run: string; role: Role; cwd: string; created: string };
 
 // Global slot accounting across runs. Each slot is a directory created with mkdir (atomic).
 // A lock directory serializes reconcile + acquire so two launches cannot take the same slot.
@@ -71,7 +94,7 @@ function withLock<T>(root: string, fn: () => T): T {
     try { fs.mkdirSync(lock); break; }
     catch {
       if (i >= 100) throw new LaunchError("slot lock busy: another launch is in progress (remove slots.lock only if no launch is running)");
-      Bun.sleepSync(50);
+      sleep(50);
     }
   }
   try { return fn(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
@@ -116,7 +139,7 @@ export function releaseSlot(root: string, name: string): boolean {
   });
 }
 
-// Command argv for an engine. Mirrors the launchers in agent-route, but as an argument array (no shell).
+// Command argv for an engine, as an argument array (no shell, no wrapper: Herdr must see the agent itself).
 export function engineArgv(engine: string, model: string, effort: string): string[] {
   switch (engine) {
     case "claude": return ["claude", ...(model ? ["--model", model] : []), "--effort", effort];
@@ -126,35 +149,65 @@ export function engineArgv(engine: string, model: string, effort: string): strin
   }
 }
 
-// Parse `hc ls --json` output: { "terminals": [ { "address", "name"?, "state", ... } ] }.
+export type LiveTerminal = { name: string; address: string; state?: string; turn?: number };
+
+// Parse `hc ls --json`: { "terminals": [ { "address", "name"?, "state", "turn", ... } ] }.
 // A terminal is identified by its name when hc reports one, otherwise by its address.
-export function parseLive(stdout: string): { name: string; state?: string }[] {
+export function parseLive(stdout: string): LiveTerminal[] {
   let v: unknown;
   try { v = JSON.parse(stdout || "{}"); } catch { throw new LaunchError("could not parse hc ls output"); }
   const list = Array.isArray(v) ? v : (v as { terminals?: unknown[] })?.terminals ?? [];
   return list.flatMap((t) => {
-    const o = t as { name?: unknown; address?: unknown; state?: unknown };
-    const name = typeof o?.name === "string" ? o.name : typeof o?.address === "string" ? o.address : "";
-    return name ? [{ name, state: typeof o.state === "string" ? o.state : undefined }] : [];
+    const o = t as { name?: unknown; address?: unknown; state?: unknown; turn?: unknown };
+    const address = typeof o?.address === "string" ? o.address : "";
+    const name = typeof o?.name === "string" ? o.name : address;
+    return name ? [{ name, address, state: typeof o.state === "string" ? o.state : undefined, turn: typeof o.turn === "number" ? o.turn : undefined }] : [];
   });
+}
+
+const turnOf = (hc: Hc, name: string): number | undefined =>
+  parseLive(hc.run(["ls", "--json"]).stdout).find((t) => t.name === name)?.turn;
+
+// Wait for the agent's screen to stop changing (its prompt is up), then send the brief and confirm
+// the turn advanced. If the text landed in the input box without submitting, press Enter once.
+export function deliverBrief(hc: Hc, name: string, text: string, pause: (ms: number) => void = sleep): void {
+  let last = ""; let stable = 0; let ready = false;
+  for (let i = 0; i < READY_POLLS && !ready; i++) {
+    const screen = hc.run(["read", name]).stdout;
+    stable = screen.trim() && screen === last ? stable + 1 : 0;
+    last = screen;
+    ready = stable >= READY_STABLE;
+    if (!ready) pause(1000);
+  }
+  if (!ready) throw new LaunchError(`agent '${name}' never showed a settled prompt`);
+  const before = turnOf(hc, name) ?? 0;
+  const sent = hc.run(["send", name, text]);
+  if (sent.code !== 0) throw new LaunchError(`could not send the brief to '${name}': ${sent.stderr || sent.stdout}`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    for (let i = 0; i < CONFIRM_POLLS; i++) {
+      if ((turnOf(hc, name) ?? before) > before) return;
+      pause(1000);
+    }
+    if (attempt === 0) hc.run(["keys", name, "enter"]);
+  }
+  throw new LaunchError(`the brief was typed into '${name}' but its turn never started`);
 }
 
 export type LaunchOpts = {
   root: string; policy: Policy; runId: string; name: string; role: Role; engine: string; tier: string;
-  cwd: string; brief: string; usage?: UsageRecord; now: Date; allowDefault: boolean; depth: string | undefined;
-  dryRun: boolean; effort?: string;
+  cwd: string; brief: string; usage?: UsageRecord; now: Date; allowDefault: boolean; caller?: string;
+  dryRun: boolean; effort?: string; pause?: (ms: number) => void;
 };
 
-// Validate and plan a launch without side effects (except slot reservation when not dry-run).
+// Validate and plan a launch. Without a Herdr handle (dry run) nothing is started or recorded.
 export function planLaunch(o: LaunchOpts, hc: Hc | undefined) {
   if (!RUN_ID.test(o.runId)) throw new LaunchError(`invalid run id '${o.runId}'`);
   if (!TERM_NAME.test(o.name)) throw new LaunchError(`invalid terminal name '${o.name}' (1-32 of a-z 0-9 - _)`);
   if (!ROLES.includes(o.role)) throw new LaunchError(`invalid role '${o.role}'`);
   if (!ENGINES.includes(o.engine) || !o.policy.allowed_providers.includes(o.engine))
     throw new LaunchError(`engine '${o.engine}' is not an allowed provider`);
-  const depth = Number(o.depth ?? 0);
-  // The Captain runs at depth 0; each launched worker runs at depth+1. Workers may not delegate further.
-  if (depth > o.policy.max_nested_depth) throw new LaunchError("nested delegation refused: this session is already a worker");
+  if (o.policy.max_nested_depth === 0 && callerIsWorker(o.root, o.caller))
+    throw new LaunchError("nested delegation refused: this terminal is a worker launched by herdr-worker");
   if (!runActive(o.root, o.runId)) throw new LaunchError(`run '${o.runId}' is not active: start it with start-run first`);
   if (!fs.existsSync(o.cwd)) throw new LaunchError(`working directory missing: ${o.cwd}`);
   if (!fs.existsSync(o.brief)) throw new LaunchError(`brief missing: ${o.brief}`);
@@ -182,11 +235,10 @@ export function planLaunch(o: LaunchOpts, hc: Hc | undefined) {
   const plan = {
     run: o.runId, name: o.name, role: o.role, engine: o.engine, tier: o.tier, model: model || "(engine default)", effort,
     cwd: o.cwd, budget: b.reason, argv,
-    hc: ["hc", "run", "--bg", "--name", o.name, "--cwd", o.cwd, "--label", `run=${o.runId}`, "--label", `role=${o.role}`, "--",
-      "env", `DEVBOX_WORKER_DEPTH=${depth + 1}`, ...argv],
+    hc: ["hc", "run", "--bg", "--name", o.name, "--cwd", o.cwd, "--label", `run=${o.runId}`, "--label", `role=${o.role}`, "--", ...argv],
     brief_message: `Read the assigned brief at ${o.brief} and follow it. Report back when done.`,
   };
-  if (o.dryRun || !hc) return { plan, slot: undefined as number | undefined };
+  if (o.dryRun || !hc) return { plan, slot: undefined as number | undefined, address: undefined as string | undefined };
 
   const live = new Set(parseLive(hc.run(["ls", "--json"]).stdout).map((t) => t.name));
   const slot = acquireSlot(o.root, o.policy.max_delegated_active, { name: o.name, run: o.runId, role: o.role, cwd: o.cwd }, live);
@@ -196,16 +248,22 @@ export function planLaunch(o: LaunchOpts, hc: Hc | undefined) {
   };
   const started = hc.run(plan.hc.slice(1));
   if (started.code !== 0) fail(`hc run failed: ${started.stderr || started.stdout}`);
-  // Registration check: the agent must be listed under this run before we send anything to it.
-  const listed = parseLive(hc.run(["ls", "--json", "--label", `run=${o.runId}`]).stdout).some((t) => t.name === o.name);
-  if (!listed) {
+  // Registration: the agent must be listed under this run before we send anything to it.
+  const entry = parseLive(hc.run(["ls", "--json", "--label", `run=${o.runId}`]).stdout).find((t) => t.name === o.name);
+  if (!entry) {
     hc.run(["kill", o.name]);
     fail(`terminal '${o.name}' did not register in Herdr; it was stopped`);
   }
-  const sent = hc.run(["send", o.name, plan.brief_message]);
-  if (sent.code !== 0) fail(`could not send the brief to '${o.name}': ${sent.stderr || sent.stdout}`);
-  writeJson(path.join(o.root, "agent-runs", o.runId, "workers", `${o.name}.json`), { ...plan, slot, launched: o.now.toISOString() });
-  return { plan, slot };
+  try {
+    deliverBrief(hc, o.name, plan.brief_message, o.pause ?? sleep);
+  } catch (e) {
+    hc.run(["kill", o.name]);
+    fail((e as Error).message + "; the terminal was stopped");
+  }
+  writeJson(path.join(o.root, "agent-runs", o.runId, "workers", `${o.name}.json`), {
+    ...plan, slot, address: entry!.address, launched: o.now.toISOString(),
+  });
+  return { plan, slot, address: entry!.address };
 }
 
 const realHc: Hc = {
@@ -232,9 +290,9 @@ async function main() {
   const f = flags(rest);
   const root = stateRoot();
   const need = (k: string) => { const v = f[k]; if (typeof v !== "string" || !v) throw new LaunchError(`missing --${k}`); return v; };
-  const policy = loadPolicy();
   if (cmd === "start-run") { console.log(startRun(root, need("run"))); return; }
   if (cmd === "launch") {
+    const policy = loadPolicy();
     const usageFile = (f["usage-file"] as string) || process.env.DEVBOX_USAGE_FILE;
     let usage: UsageRecord | undefined;
     if (usageFile) {
@@ -242,12 +300,13 @@ async function main() {
       const engine = need("engine");
       usage = u?.[engine] ? { provider: engine, ...u[engine] } : undefined;
     }
+    const dryRun = f["dry-run"] === true;
     const { plan } = planLaunch({
       root, policy, runId: need("run"), name: need("name"), role: need("role") as Role, engine: need("engine"),
       tier: need("tier"), cwd: path.resolve(need("cwd")), brief: path.resolve(need("brief")), usage, now: new Date(),
-      allowDefault: f["allow-default"] === true, depth: process.env.DEVBOX_WORKER_DEPTH, dryRun: f["dry-run"] === true,
+      allowDefault: f["allow-default"] === true, caller: process.env.HC_TERMINAL_ID, dryRun,
       effort: typeof f.effort === "string" ? f.effort : undefined,
-    }, f["dry-run"] === true ? undefined : realHc);
+    }, dryRun ? undefined : realHc);
     console.log(JSON.stringify(plan, null, 2));
     return;
   }
@@ -267,7 +326,7 @@ async function main() {
     console.log(withLock(root, () => reconcileSlots(root, live)).join("\n") || "no stale slots");
     return;
   }
-  console.error("usage: herdr-worker start-run|launch|status|release|reconcile (see --help in the header)");
+  console.error("usage: herdr-worker start-run|launch|status|release|reconcile (see the header)");
   process.exit(2);
 }
 
