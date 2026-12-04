@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // agent-route - pick the model tier and reasoning effort for a task, for any agent.
 //
-//   agent-route "task description" [--files N] [--engine claude|codex|agy|all] [--json]
+//   agent-route "task description" [--files N] [--independent N] [--mode auto|solo|assisted|multi] [--engine claude|codex|agy|all] [--json]
+//   --independent N   number of independent writable units (MULTI needs 2+); --mode SOLO is escalated when risk is high.
 //   agent-route --tier "task"      Print only the tier (fast|standard|deep); used by `crew --profile auto`.
 //   agent-route --effort "task"    Print only the effort (low|medium|high); used by `crew --profile auto`.
 // Engines: claude, codex and agy (Antigravity) are the supported ones; `all` prints those three.
@@ -12,6 +13,7 @@
 // Model names come from `agent-model` (env or ~/.config/agents/tiers.json); none are stored here. With no name set, the CLI default is used.
 import fs from "node:fs";
 import path from "node:path";
+import { classifyRisk, loadPolicy, selectMode, type Mode, type Policy, type Risk } from "./orch-policy";
 
 export type Tier = "fast" | "standard" | "deep";
 export type Effort = "low" | "medium" | "high";
@@ -39,12 +41,39 @@ export function score(task: string, files = 0): number {
   return s;
 }
 
-export function route(task: string, files = 0): { tier: Tier; effort: Effort; score: number } {
+// Complexity (score) picks a tier; risk (high-signal terms only) sets a floor that no complexity term can lower.
+export function route(task: string, files = 0): { tier: Tier; effort: Effort; score: number; risk: Risk } {
   const s = score(task, files);
-  if (s <= -1) return { tier: "fast", effort: "low", score: s };
-  if (s <= 2) return { tier: "standard", effort: "low", score: s };
-  if (s <= 5) return { tier: "deep", effort: "medium", score: s };
-  return { tier: "deep", effort: "high", score: s };
+  const risk = classifyRisk(task);
+  let tier: Tier; let effort: Effort;
+  if (s <= -1) { tier = "fast"; effort = "low"; }
+  else if (s <= 2) { tier = "standard"; effort = "low"; }
+  else if (s <= 5) { tier = "deep"; effort = "medium"; }
+  else { tier = "deep"; effort = "high"; }
+  if (risk === "high" && tier === "fast") tier = "deep";
+  if (risk === "high" && tier === "standard") tier = "deep";
+  if (risk === "high" && effort === "low") effort = "medium";
+  if (risk === "medium" && tier === "fast") tier = "standard";
+  return { tier, effort, score: s, risk };
+}
+
+// Execution decision for a task: mode, independence, verification and the launch plan.
+export function decide(task: string, opts: { files?: number; independent?: number; mode?: "auto" | Mode; policy?: Policy }) {
+  const policy = opts.policy ?? loadPolicy();
+  const r = route(task, opts.files ?? 0);
+  const m = selectMode({ requested: opts.mode ?? "auto", risk: r.risk, independentUnits: opts.independent ?? 1, policy });
+  const verification = ["gate check"];
+  if (r.risk === "high") verification.push("visible security review (ASSISTED reviewer or verifier)");
+  return {
+    ...r,
+    mode: m.mode,
+    mode_reasons: m.reasons,
+    independent_units: opts.independent ?? 1,
+    dependencies: "sequence shared files; MULTI workers must own disjoint files",
+    verification,
+    provider_constraints: { provider_mode: policy.provider_mode, allowed_providers: policy.allowed_providers },
+    limits: { max_delegated_active: policy.max_delegated_active, max_nested_depth: policy.max_nested_depth, max_repair_rounds: policy.max_repair_rounds },
+  };
 }
 
 // Model names are never stored here or in the repo. `agent-model` resolves them from env or ~/.config/agents/tiers.json.
@@ -78,7 +107,7 @@ if (import.meta.main) {
   }
   const val = (f: string) => { const i = a.indexOf(f); return i >= 0 ? a[i + 1] : undefined; };
   const skip = new Set<number>();
-  for (const f of ["--files", "--engine"]) { const i = a.indexOf(f); if (i >= 0) { skip.add(i); skip.add(i + 1); } }
+  for (const f of ["--files", "--engine", "--mode", "--independent"]) { const i = a.indexOf(f); if (i >= 0) { skip.add(i); skip.add(i + 1); } }
   const task = a.filter((x, i) => !x.startsWith("--") && !skip.has(i)).join(" ");
   const r = route(task, Number(val("--files") ?? 0));
   if (a.includes("--tier")) { console.log(r.tier); process.exit(0); }
@@ -86,9 +115,11 @@ if (import.meta.main) {
   const eng = (val("--engine") ?? "all") as string;
   const engines = eng === "all" ? DEFAULT_ENGINES : [eng];
   const cmds = Object.fromEntries(engines.map((e) => [e, command(e, r.tier, r.effort)]));
-  if (a.includes("--json")) console.log(JSON.stringify({ ...r, commands: cmds }, null, 2));
+  const mode = (val("--mode") ?? "auto") as "auto" | Mode;
+  const d = decide(task, { files: Number(val("--files") ?? 0), independent: Number(val("--independent") ?? 1), mode });
+  if (a.includes("--json")) console.log(JSON.stringify({ ...d, commands: cmds }, null, 2));
   else {
-    console.log(`tier: ${r.tier}   effort: ${r.effort}   (score ${r.score})`);
+    console.log(`mode: ${d.mode} (${d.mode_reasons.join("; ")})   risk: ${r.risk}   tier: ${r.tier}   effort: ${r.effort}   (score ${r.score})`);
     for (const [e, c] of Object.entries(cmds)) console.log(`${e.padEnd(9)} ${c}`);
   }
 }

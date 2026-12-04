@@ -44,8 +44,56 @@ export function lookup(engine: string, tier: string, field: "model" | "effort"):
   return base.engines?.[e]?.[tier]?.[field] ?? "";
 }
 
+export class ModelError extends Error {
+  constructor(message: string, readonly code: number) { super(message); }
+}
+
+const TIERS = ["fast", "standard", "deep"];
+const EFFORTS = ["low", "medium", "high"];
+
+// Strict resolution for managed launches (herdr-worker). Unlike lookup(), it never hides a problem:
+// a malformed registry, an unknown engine or tier, an invalid effort, or an empty model (unless
+// allowDefault is set) throws ModelError instead of returning "".
+export function strictLookup(engine: string, tier: string, field: "model" | "effort", allowDefault = false): string {
+  if (!TIERS.includes(tier)) throw new ModelError(`unknown tier '${tier}' (use fast, standard or deep)`, 2);
+  if (field !== "model" && field !== "effort") throw new ModelError(`unknown field '${field}'`, 2);
+  const parse = (p: string): Tiers => {
+    if (!fs.existsSync(p)) return {};
+    try { return JSON.parse(fs.readFileSync(p, "utf8")) as Tiers; }
+    catch (e) { throw new ModelError(`malformed model registry ${p}: ${(e as Error).message}`, 2); }
+  };
+  const local = parse(localPath());
+  const base = parse(examplePath());
+  const e = engine === "agy" ? "antigravity" : engine;
+  const known = Object.keys({ ...base.engines, ...local.engines });
+  if (!known.includes(e)) throw new ModelError(`unknown engine '${engine}' (known: ${known.join(", ")})`, 2);
+  const slot = (t: Tiers) => t.engines?.[e]?.[tier]?.[field];
+  const envName = `AGENT_MODEL_${e.toUpperCase()}_${tier.toUpperCase()}${field === "effort" ? "_EFFORT" : ""}`;
+  const value = process.env[envName] ?? (slot(local) || slot(base) || "");
+  if (field === "effort") {
+    // Effort is normally chosen per task by agent-route; an empty registry value means "not set here".
+    if (value && !EFFORTS.includes(value)) throw new ModelError(`effort for ${engine}/${tier} is '${value}' (use low, medium or high)`, 2);
+    return value;
+  }
+  if (!value) {
+    if (allowDefault) return "";
+    throw new ModelError(`no model set for ${engine}/${tier}: set it in ${localPath()} or pass --allow-default`, 3);
+  }
+  return value;
+}
+
 if (import.meta.main) {
   const a = process.argv.slice(2);
+  if (a.includes("--strict")) {
+    const args = a.filter((x) => x !== "--strict" && x !== "--allow-default");
+    if (args.length < 2) { console.error("agent-model: --strict needs <engine> <tier> [model|effort]"); process.exit(2); }
+    try { console.log(strictLookup(args[0], args[1], (args[2] ?? "model") as "model" | "effort", a.includes("--allow-default"))); }
+    catch (err) {
+      if (err instanceof ModelError) { console.error(`agent-model: ${err.message}`); process.exit(err.code); }
+      throw err;
+    }
+    process.exit(0);
+  }
   const fail = (m: string, code = 1) => { console.error(`agent-model: ${m}`); process.exit(code); };
   const { local, base } = loadTiers();
   if (a[0] === "--default-tier") console.log(local.default_tier || base.default_tier || "standard");

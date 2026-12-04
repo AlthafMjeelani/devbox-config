@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "runtime": "herdr",
+  "mode": "auto",
+  "provider_mode": "inherit",
+  "allowed_providers": ["codex", "claude", "agy"],
+  "max_delegated_active": 2,
+  "max_nested_depth": 0,
+  "max_repair_rounds": 2,
+  "plan_approval": "always",
+  "high_risk_independent_review": true,
+  "require_visible_agents": true,
+  "unknown_usage": "conservative",
+  "usage_max_age_minutes": 60,
+  "budget": {
+    "optional_min_remaining_pct": 30,
+    "reserve_remaining_pct": 15
+  },
+  "auto_push": false,
+  "auto_merge": false,
+  "auto_deploy": false
+}

@@ -1,0 +1,204 @@
+#!/usr/bin/env bun
+// orch-policy - shared orchestration policy: load and validate agents/orchestration-policy.json,
+// choose an execution mode, and decide whether the provider budget allows a launch.
+//
+//   orch-policy validate [path]          validate the policy file (exit 1 on error)
+//   orch-policy show [path]              print the validated policy as JSON
+//
+// Library use: import { loadPolicy, selectMode, budgetDecision } from "./orch-policy".
+import fs from "node:fs";
+import path from "node:path";
+
+export type Mode = "solo" | "assisted" | "multi";
+export type Risk = "low" | "medium" | "high";
+export type Role = "worker" | "reviewer" | "verifier";
+
+export type Policy = {
+  version: 1;
+  runtime: "herdr";
+  mode: "auto" | Mode;
+  provider_mode: "inherit" | "codex" | "claude" | "mixed" | "auto";
+  allowed_providers: string[];
+  max_delegated_active: number;
+  max_nested_depth: number;
+  max_repair_rounds: number;
+  plan_approval: "always";
+  high_risk_independent_review: boolean;
+  require_visible_agents: boolean;
+  unknown_usage: "conservative";
+  usage_max_age_minutes: number;
+  budget: { optional_min_remaining_pct: number; reserve_remaining_pct: number };
+  auto_push: false;
+  auto_merge: false;
+  auto_deploy: false;
+};
+
+export const DEFAULT_POLICY_PATH = path.resolve(import.meta.dir, "../../../agents/orchestration-policy.json");
+const PROVIDERS = ["codex", "claude", "agy"];
+const PROVIDER_MODES = ["inherit", "codex", "claude", "mixed", "auto"];
+const MODES = ["auto", "solo", "assisted", "multi"];
+const KNOWN_KEYS = [
+  "version", "runtime", "mode", "provider_mode", "allowed_providers", "max_delegated_active",
+  "max_nested_depth", "max_repair_rounds", "plan_approval", "high_risk_independent_review",
+  "require_visible_agents", "unknown_usage", "usage_max_age_minutes", "budget",
+  "auto_push", "auto_merge", "auto_deploy",
+];
+
+// Validate a parsed policy. Returns a list of errors (empty when valid). Unknown keys are errors:
+// a typo in a safety switch must not pass silently.
+export function validatePolicy(p: unknown): string[] {
+  const errs: string[] = [];
+  if (!p || typeof p !== "object" || Array.isArray(p)) return ["policy must be a JSON object"];
+  const o = p as Record<string, unknown>;
+  for (const k of Object.keys(o)) if (!KNOWN_KEYS.includes(k)) errs.push(`unknown key: ${k}`);
+  const int = (k: string, min: number, max: number) => {
+    const v = o[k];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) errs.push(`${k} must be an integer ${min}-${max}`);
+  };
+  const eq = (k: string, want: unknown) => { if (o[k] !== want) errs.push(`${k} must be ${JSON.stringify(want)}`); };
+  if (o.version !== 1) errs.push("version must be 1");
+  eq("runtime", "herdr");
+  if (!MODES.includes(o.mode as string)) errs.push(`mode must be one of ${MODES.join(", ")}`);
+  if (!PROVIDER_MODES.includes(o.provider_mode as string)) errs.push(`provider_mode must be one of ${PROVIDER_MODES.join(", ")}`);
+  if (!Array.isArray(o.allowed_providers) || o.allowed_providers.length === 0
+    || o.allowed_providers.some((x) => !PROVIDERS.includes(x as string))) errs.push(`allowed_providers must be a non-empty subset of ${PROVIDERS.join(", ")}`);
+  int("max_delegated_active", 1, 5);
+  int("max_nested_depth", 0, 0);
+  int("max_repair_rounds", 0, 2);
+  int("usage_max_age_minutes", 1, 1440);
+  eq("plan_approval", "always");
+  eq("unknown_usage", "conservative");
+  if (typeof o.high_risk_independent_review !== "boolean") errs.push("high_risk_independent_review must be a boolean");
+  if (o.require_visible_agents !== true) errs.push("require_visible_agents must be true");
+  eq("auto_push", false);
+  eq("auto_merge", false);
+  eq("auto_deploy", false);
+  const b = o.budget as Record<string, unknown> | undefined;
+  if (!b || typeof b !== "object") errs.push("budget must be an object");
+  else {
+    const pct = (k: string) => { const v = b[k]; if (typeof v !== "number" || v < 0 || v > 100) errs.push(`budget.${k} must be 0-100`); };
+    pct("optional_min_remaining_pct");
+    pct("reserve_remaining_pct");
+    if (typeof b.optional_min_remaining_pct === "number" && typeof b.reserve_remaining_pct === "number"
+      && b.reserve_remaining_pct >= b.optional_min_remaining_pct) errs.push("budget.reserve_remaining_pct must be below optional_min_remaining_pct");
+  }
+  return errs;
+}
+
+// Load and validate. Throws with every error listed, so callers never run on a broken policy.
+export function loadPolicy(file = DEFAULT_POLICY_PATH): Policy {
+  let raw: unknown;
+  try { raw = JSON.parse(fs.readFileSync(file, "utf8")); }
+  catch (e) { throw new Error(`orchestration policy unreadable or not JSON: ${file} (${(e as Error).message})`); }
+  const errs = validatePolicy(raw);
+  if (errs.length) throw new Error(`invalid orchestration policy ${file}:\n  - ${errs.join("\n  - ")}`);
+  return raw as Policy;
+}
+
+// Risk is judged from high-signal terms only. Simple or low-complexity wording never lowers it.
+const HIGH_RISK: RegExp[] = [
+  /\b(security|vulnerab|exploit|auth(entication|orization)?|oauth|permission|encrypt|crypto|secret|credential)\b/i,
+  /\b(payment|billing|checkout|invoice|money|refund)\b/i,
+  /\b(migrat(e|ion)|schema change|data loss|backfill|irreversible|production)\b/i,
+  /\b(race condition|deadlock|concurren)\b/i,
+];
+const MEDIUM_RISK: RegExp[] = [
+  /\b(architect|redesign|rewrite|re-?platform|system design|monorepo|refactor|performance|distributed)\b/i,
+  /\b(debug|diagnose|investigate|flaky|intermittent|root cause)\b/i,
+];
+
+export function classifyRisk(task: string): Risk {
+  if (HIGH_RISK.some((re) => re.test(task))) return "high";
+  if (MEDIUM_RISK.some((re) => re.test(task))) return "medium";
+  return "low";
+}
+
+export type ModeDecision = { mode: Mode; reasons: string[] };
+
+// Pick SOLO / ASSISTED / MULTI. `requested` is the user's or caller's choice; `auto` is the default.
+// A request that would skip required independent review is escalated, never silently honored.
+export function selectMode(input: {
+  requested: "auto" | Mode;
+  risk: Risk;
+  independentUnits: number;
+  policy: Pick<Policy, "high_risk_independent_review" | "max_delegated_active">;
+}): ModeDecision {
+  const reasons: string[] = [];
+  const needsReview = input.risk === "high" && input.policy.high_risk_independent_review;
+  if (input.requested === "solo") {
+    if (needsReview) {
+      reasons.push("high risk requires independent review: SOLO escalated to ASSISTED");
+      return { mode: "assisted", reasons };
+    }
+    return { mode: "solo", reasons: ["requested SOLO"] };
+  }
+  if (input.requested === "assisted") return { mode: "assisted", reasons: ["requested ASSISTED"] };
+  if (input.requested === "multi") {
+    if (input.independentUnits < 2) {
+      reasons.push("MULTI needs at least two independent units: falling back to ASSISTED");
+      return { mode: "assisted", reasons };
+    }
+    return { mode: "multi", reasons: ["requested MULTI"] };
+  }
+  // auto
+  if (input.independentUnits >= 2 && input.risk !== "high") {
+    return { mode: "multi", reasons: [`${input.independentUnits} independent units with ${input.risk} risk`] };
+  }
+  if (needsReview) return { mode: "assisted", reasons: ["high risk: independent review"] };
+  return { mode: "solo", reasons: ["small or low-risk work"] };
+}
+
+export type UsageRecord = { provider: string; remaining_pct: number; observed_at: string; unit?: string };
+export type BudgetDecision = { allowed: boolean; reason: string };
+
+// Budget gate for one launch. Each provider is judged only on its own remaining percentage.
+// Unknown or stale telemetry is treated conservatively: optional work is refused, verification is allowed.
+export function budgetDecision(input: {
+  role: Role;
+  provider: string;
+  usage: UsageRecord | undefined;
+  now: Date;
+  policy: Pick<Policy, "budget" | "usage_max_age_minutes">;
+}): BudgetDecision {
+  const u = input.usage;
+  const mandatory = input.role !== "worker";
+  if (!u || u.provider !== input.provider) {
+    return mandatory
+      ? { allowed: true, reason: "usage unknown: mandatory role allowed with a warning" }
+      : { allowed: false, reason: "usage unknown: optional worker refused (unknown_usage: conservative)" };
+  }
+  const observed = Date.parse(u.observed_at);
+  const ageMin = (input.now.getTime() - observed) / 60000;
+  if (!Number.isFinite(observed) || ageMin > input.policy.usage_max_age_minutes || ageMin < -5) {
+    return mandatory
+      ? { allowed: true, reason: "usage stale: mandatory role allowed with a warning" }
+      : { allowed: false, reason: "usage stale: optional worker refused" };
+  }
+  if (u.remaining_pct < input.policy.budget.reserve_remaining_pct) {
+    return mandatory && input.role === "verifier"
+      ? { allowed: true, reason: `${input.provider} below reserve: verification only` }
+      : { allowed: false, reason: `${input.provider} below ${input.policy.budget.reserve_remaining_pct}% reserve: paused` };
+  }
+  if (u.remaining_pct < input.policy.budget.optional_min_remaining_pct && input.role === "worker") {
+    return { allowed: false, reason: `${input.provider} below ${input.policy.budget.optional_min_remaining_pct}%: optional workers stopped` };
+  }
+  return { allowed: true, reason: `${input.provider} ${u.remaining_pct}% remaining` };
+}
+
+if (import.meta.main) {
+  const [cmd, file] = process.argv.slice(2);
+  const target = file ?? DEFAULT_POLICY_PATH;
+  if (cmd === "validate" || cmd === "show") {
+    try {
+      const p = loadPolicy(target);
+      if (cmd === "show") console.log(JSON.stringify(p, null, 2));
+      else console.log(`ok: ${target}`);
+    } catch (e) {
+      console.error((e as Error).message);
+      process.exit(1);
+    }
+  } else {
+    console.error("usage: orch-policy validate|show [path]");
+    process.exit(2);
+  }
+}
