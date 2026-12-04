@@ -8,7 +8,10 @@
 #   gate init [--engine opencode|claude|codex|kimi|amp|commandcode|antigravity]
 #   gate run           Review and verify the current committed task branch locally.
 #   gate run --ship    After verification, push the task branch and open a draft PR.
-#   gate status        Show the resolved config.
+#   gate check [--risk low|medium|high]   Record deterministic checks for HEAD (Herdr mode; no AI reviewer).
+#   gate review <name> <pass|fail> [notes]  Record a visible reviewer's verdict for HEAD.
+#   gate ship          Publish only if the recorded evidence still matches HEAD and passed.
+#   gate status        Show the resolved config and whether evidence is ready to ship.
 #   gate help
 #
 # Configure deterministic GATE_TEST and GATE_LINT in a committed .gate.sh.
@@ -466,7 +469,12 @@ cmd_run() {
 	ok "all gates passed"
 	git -C "$root" wt rm "$gate_branch" -D >/dev/null
 	[ "$ship" -eq 1 ] || return 0
+	publish_branch "$root" "$branch" "$validated"
+}
 
+# Push a validated revision to the task branch and open (or reuse) a draft PR. Only called after a passing gate.
+publish_branch() {
+	local root="$1" branch="$2" validated="$3"
 	git -C "$root" push -- "$GATE_PUSH_REMOTE" "$validated:refs/heads/$branch"
 	local pr_url
 	if pr_url=$(cd "$root" && gh pr view "$branch" --json url --jq .url 2>/dev/null); then
@@ -482,6 +490,106 @@ cmd_run() {
 	fi
 }
 
+# --- evidence (Herdr mode) ----------------------------------------------------
+# `gate check` runs the deterministic checks on the committed revision and records the results in the
+# git dir (never tracked). `gate review` records a visible reviewer's verdict on that revision.
+# `gate ship` publishes only when the evidence still matches HEAD and the tree, required checks passed,
+# and high-risk work has a passing review. Gate never starts an AI reviewer itself.
+
+evidence_file() {
+	printf '%s/gate-evidence.json' "$(git -C "$1" rev-parse --absolute-git-dir)"
+}
+
+# Prints the reason evidence is not shippable and returns 1; prints nothing and returns 0 when it is.
+gate_evidence_problem() {
+	local root="$1" ev head tree
+	ev=$(evidence_file "$root")
+	[ -f "$ev" ] || { echo "no evidence: run gate check"; return 1; }
+	head=$(git -C "$root" rev-parse HEAD)
+	tree=$(git -C "$root" rev-parse 'HEAD^{tree}')
+	[ "$(jq -r .head "$ev")" = "$head" ] || { echo "evidence is for another revision: run gate check again"; return 1; }
+	[ "$(jq -r .tree "$ev")" = "$tree" ] || { echo "evidence tree differs from HEAD: run gate check again"; return 1; }
+	[ -z "$(git -C "$root" status --porcelain)" ] || { echo "working tree has uncommitted changes"; return 1; }
+	jq -e '([.checks[] | select(.name=="test" or .name=="lint")] | length) == 2' "$ev" >/dev/null \
+		|| { echo "required checks (test, lint) were not all recorded"; return 1; }
+	jq -e 'all(.checks[]; .exit == 0)' "$ev" >/dev/null || { echo "a recorded check failed"; return 1; }
+	if [ "$(jq -r .risk "$ev")" = high ]; then
+		jq -e --arg h "$head" 'any(.reviews[]; .verdict == "pass" and .head == $h) and (any(.reviews[]; .verdict == "fail" and .head == $h) | not)' "$ev" >/dev/null \
+			|| { echo "high-risk work needs a passing review of this revision with no failing review: gate review <name> pass"; return 1; }
+	fi
+	return 0
+}
+
+cmd_check() {
+	local risk=low
+	if [ "${1:-}" = --risk ]; then risk="${2:-}"; shift 2 || die "usage: gate check [--risk low|medium|high]"; fi
+	[ "$#" -eq 0 ] || die "usage: gate check [--risk low|medium|high]"
+	case "$risk" in low|medium|high) ;; *) die "risk must be low, medium or high" ;; esac
+	command -v jq >/dev/null 2>&1 || die "jq not on PATH"
+
+	local root head tree branch ev name cmd rc
+	root=$(repo_root)
+	load_config
+	[ -n "${GATE_TEST//[[:space:]]/}" ] && [ -n "${GATE_LINT//[[:space:]]/}" ] \
+		|| die "GATE_TEST and GATE_LINT must be configured in .gate.sh"
+	[ -z "$(git -C "$root" status --porcelain)" ] || die "commit or stash changes first"
+	head=$(git -C "$root" rev-parse HEAD)
+	tree=$(git -C "$root" rev-parse 'HEAD^{tree}')
+	branch=$(git -C "$root" symbolic-ref -q --short HEAD || echo "(detached)")
+	ev=$(evidence_file "$root")
+
+	local -a records=()
+	local failed=0
+	for name in test docs lint; do
+		case $name in test) cmd=$GATE_TEST ;; docs) cmd=$GATE_DOCS ;; lint) cmd=$GATE_LINT ;; esac
+		[ -n "${cmd//[[:space:]]/}" ] || { info "skip $name (not configured)"; continue; }
+		rc=0
+		(cd "$root" && run_stage "$name" "$cmd") || rc=$?
+		[ "$rc" -eq 0 ] || failed=1
+		records+=("$(jq -cn --arg n "$name" --arg c "$cmd" --argjson x "$rc" '{name:$n, command:$c, exit:$x}')")
+	done
+	printf '%s\n' "${records[@]}" | jq -s \
+		--arg branch "$branch" --arg head "$head" --arg tree "$tree" --arg risk "$risk" \
+		--arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		'{version: 1, branch: $branch, head: $head, tree: $tree, risk: $risk, checks: ., reviews: [], created_at: $at}' > "$ev.tmp"
+	mv "$ev.tmp" "$ev"
+	[ "$failed" -eq 0 ] || die "checks failed; evidence records the failures in $ev"
+	ok "checks recorded for $head (risk $risk)"
+}
+
+cmd_review() {
+	[ "$#" -ge 2 ] || die "usage: gate review <reviewer> <pass|fail> [notes]"
+	local reviewer="$1" verdict="$2" notes="${3:-}" root ev head
+	case "$verdict" in pass|fail) ;; *) die "verdict must be pass or fail" ;; esac
+	root=$(repo_root)
+	ev=$(evidence_file "$root")
+	[ -f "$ev" ] || die "no evidence: run gate check first"
+	head=$(git -C "$root" rev-parse HEAD)
+	jq --arg r "$reviewer" --arg v "$verdict" --arg n "$notes" --arg h "$head" \
+		'.reviews += [{reviewer: $r, verdict: $v, notes: $n, head: $h}]' "$ev" > "$ev.tmp"
+	mv "$ev.tmp" "$ev"
+	ok "recorded $verdict from $reviewer for $head"
+}
+
+cmd_ship() {
+	[ "$#" -eq 0 ] || die "usage: gate ship"
+	command -v jq >/dev/null 2>&1 || die "jq not on PATH"
+	command -v gh >/dev/null 2>&1 || die "gh not on PATH"
+	local root branch head problem remote_default
+	root=$(repo_root)
+	branch=$(git -C "$root" symbolic-ref --quiet --short HEAD) || die "check out a task branch first"
+	"$SCRIPT_DIR/guard-default-branch" check-branch "$branch" || die "protected branch: $branch"
+	case "$branch" in agent/*|gate/*) die "ship from the integration branch" ;; esac
+	load_config
+	problem=$(gate_evidence_problem "$root") || die "not shippable: $problem"
+	git -C "$root" remote get-url "$GATE_PUSH_REMOTE" >/dev/null || die "configure the publishing remote"
+	remote_default=$(git -C "$root" symbolic-ref -q "refs/remotes/$GATE_PUSH_REMOTE/HEAD" || true)
+	[ "$remote_default" != "refs/remotes/$GATE_PUSH_REMOTE/$branch" ] || die "cannot publish to the remote default branch"
+	head=$(git -C "$root" rev-parse HEAD)
+	ok "evidence valid for $head"
+	publish_branch "$root" "$branch" "$head"
+}
+
 cmd_status() {
 	load_config
 	printf 'repo:            %s\n' "$(repo_root)"
@@ -495,6 +603,9 @@ cmd_status() {
 	printf 'GATE_EVIDENCE_DIR: %s\n' "$GATE_EVIDENCE_DIR"
 	printf 'GATE_WATCH_CI:   %s\n' "$GATE_WATCH_CI"
 	printf 'GATE_PUSH_REMOTE: %s\n' "$GATE_PUSH_REMOTE"
+	local ev_state
+	ev_state=$(gate_evidence_problem "$(repo_root)" 2>/dev/null) && ev_state=ready || ev_state="not ready: $ev_state"
+	printf 'evidence:        %s\n' "$ev_state"
 }
 
 cmd_help() { awk 'NR==1{next} /^#/{sub(/^#[ ]?/,""); print; next} {exit}' "$0"; }
@@ -504,6 +615,9 @@ main() {
 	case "$sub" in
 		init)           cmd_init "$@" ;;
 		run)            cmd_run "$@" ;;
+		check)          cmd_check "$@" ;;
+		review)         cmd_review "$@" ;;
+		ship)           cmd_ship "$@" ;;
 		status)         cmd_status "$@" ;;
 		help|-h|--help) cmd_help ;;
 		*) die "unknown command: $sub (try: gate help)" ;;
