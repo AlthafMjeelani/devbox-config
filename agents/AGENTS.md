@@ -106,18 +106,14 @@ Postman CLI is installed on this device, and can be used for API Engineering wor
 <!-- postman-cli:installation:end -->
 
 ## Multi-agent work
-- Inside herdr or Rex, the agent the user is speaking to stays the captain: it plans, dispatches, and monitors, and does not write the code itself.
-- For delegated work, use `agent-orchestration` and `agent-communication`.
-  When the user explicitly names Codex or Claude as the worker, dispatch that engine directly using its headless invocation in `agent-orchestration`.
-  Otherwise use `crew` for dispatch and monitoring.
-- Use native subagents for read-only exploration, review and research. Use `crew` when each task should edit, test, and commit its own branch.
-- Use `herdr` for Herdr terminal control and `rex-terminal` for Rex terminal control.
-  Open one named worker session in Rex or one named worker workspace in Herdr for every dispatch.
-  Keep the captain in the original pane and tell the user where to watch live output.
-  Keep finished worker displays available for inspection until the user is ready to close them.
-- Assign a task and file ownership before dispatch. Use separate worktrees only for parallel changes.
-  Each crewmate commits on its own branch and never pushes; the user reviews and ships each branch.
-- Bring the user decisions that require their authority.
-  Resolve routine worker questions within the agreed scope.
-- Pick the model and effort per task with `agent-route "<task>" --files N` (see `model-routing`). Default low; escalate only when it says so.
+<!-- orchestration:herdr-native -->
+- The agent the user talks to is the captain (Codex or Claude Code). It plans, routes and verifies. In SOLO mode it also implements; in ASSISTED and MULTI mode it delegates bounded work.
+- Delegated work runs only as visible, interactive agents in Herdr (`hc`). Do not use Crew, Rex, tmux, headless jobs or hidden subagents for delegated work. Native subagents are fine for read-only search and research inside your own session.
+- Choose the mode, tier and effort with `agent-route "<task>" --files N --independent K` (see `agent-orchestration`). Risk can be raised by the route, never lowered by wording. High risk gets an independent visible reviewer.
+- Start each delegated agent with `herdr-worker launch`. It checks the run, budget, model and worktree first, then starts the agent in a visible terminal. Watch it with `hc ls` and `hc read`.
+- Workers never start other workers and never push. Each writer works in its own linked worktree and commits only on its own branch.
+- Your plan approval covers its bounded workers. A change of scope needs your approval again.
+- Gate: `gate check` records deterministic results for the commit. A reviewer's verdict is recorded with `gate review`. `gate ship` publishes only when that evidence still matches the commit, and only after you say so.
+- Bring the user decisions that require their authority. Resolve routine worker questions within the agreed scope.
+- Keep finished worker terminals open until the user is ready to close them.
 - UI and design work: follow `design-workflow` (brief, direction, tokens, build, accessibility, visual QA, critique, handoff). Use Figma through `figma-workflow` when a link exists, reuse the repo's components and tokens, and look at screenshots before saying a UI is done.
