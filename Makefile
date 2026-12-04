@@ -33,7 +33,7 @@ DEFAULT_PACKAGES := agents alacritty amp antigravity commandcode git herdr herdr
 #   make stow PKG="opencode nvim tmux"
 PKG ?= $(DEFAULT_PACKAGES)
 
-.PHONY: help list setup stow restow unstow agents-sync amp-global-sync verify-agent-workflow
+.PHONY: help list setup stow restow unstow agents-sync amp-global-sync verify-agent-workflow agent-doctor
 
 help:
 	@echo "Targets:"
@@ -45,6 +45,7 @@ help:
 	@echo "  make agents-sync                Regenerate Claude/Codex subagents and Codex skill links"
 	@echo "  make amp-global-sync            Sync orb-safe skills/plugins to local Personal repo checkouts"
 	@echo "  make verify-agent-workflow      Validate agent config, scripts, and safety tests"
+	@echo "  make agent-doctor               Read-only check of the Herdr-native orchestration setup"
 	@echo "  make stow-<pkg>                Stow a single package (e.g. stow-opencode)"
 	@echo "  make unstow-<pkg>              Unstow a single package"
 	@echo "  make restow-<pkg>             Restow a single package"
@@ -84,6 +85,10 @@ amp-global-sync:
 
 verify-agent-workflow:
 	./scripts/.local/bin/verify-agent-workflow
+
+# Read-only check of the Herdr-native orchestration setup (policy, tools, model slots, gate). Changes nothing.
+agent-doctor:
+	./scripts/.local/bin/agent-doctor
 
 # Per-package convenience targets: make stow-opencode / unstow-nvim / restow-tmux
 stow-%:

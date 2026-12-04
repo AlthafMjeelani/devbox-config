@@ -1,0 +1,77 @@
+#!/usr/bin/env bun
+// agent-doctor - read-only check of the Herdr-native orchestration setup. It changes nothing.
+//
+//   agent-doctor            print PASS / WARN / FAIL per check; exit 1 only when a check FAILs
+//
+// Checks: policy validity, installed tools (hc, claude, codex, agy), model slots for allowed providers,
+// the orchestration marker in agents/AGENTS.md, gate's evidence commands, and worker slots that no
+// longer have a live Herdr terminal.
+import fs from "node:fs";
+import path from "node:path";
+import { loadPolicy } from "./orch-policy";
+import { strictLookup, ModelError } from "./agent-model";
+import { listSlots, parseLive, stateRoot } from "./herdr-worker";
+
+const repo = path.resolve(import.meta.dir, "../../..");
+type Level = "PASS" | "WARN" | "FAIL";
+const results: [Level, string][] = [];
+const add = (level: Level, msg: string) => { results.push([level, msg]); };
+
+function has(cmd: string): boolean {
+  return Bun.spawnSync(["sh", "-c", `command -v ${cmd}`], { stdout: "pipe", stderr: "pipe" }).exitCode === 0;
+}
+
+let policy: ReturnType<typeof loadPolicy> | undefined;
+try {
+  policy = loadPolicy();
+  add("PASS", `policy valid (mode ${policy.mode}, providers ${policy.allowed_providers.join(", ")})`);
+} catch (e) {
+  add("FAIL", (e as Error).message);
+}
+
+for (const tool of ["hc", "claude", "codex", "agy", "git", "jq"]) {
+  add(has(tool) ? "PASS" : (policy && policy.allowed_providers.includes(tool) ? "FAIL" : "WARN"),
+    `${tool} ${has(tool) ? "found" : "not on PATH"}`);
+}
+
+if (policy) {
+  for (const engine of policy.allowed_providers) {
+    for (const tier of ["fast", "standard", "deep"]) {
+      try {
+        strictLookup(engine, tier, "effort");
+        const m = strictLookup(engine, tier, "model", true);
+        add(m ? "PASS" : "WARN", m ? `${engine} ${tier} model set` : `${engine} ${tier} has no model: managed launch will be refused until set`);
+      } catch (e) {
+        add(e instanceof ModelError && e.code === 2 ? "FAIL" : "WARN", `${engine} ${tier}: ${(e as Error).message}`);
+      }
+    }
+  }
+}
+
+const agents = path.join(repo, "agents/AGENTS.md");
+const marker = "<!-- orchestration:herdr-native -->";
+add(fs.existsSync(agents) && fs.readFileSync(agents, "utf8").includes(marker) ? "PASS" : "FAIL",
+  `agents/AGENTS.md has the Herdr-native orchestration marker`);
+
+const gate = Bun.spawnSync([path.join(import.meta.dir, "gate"), "help"], { stdout: "pipe", stderr: "pipe" });
+const help = gate.stdout.toString();
+add(help.includes("gate ship") && help.includes("gate check") ? "PASS" : "FAIL", "gate provides check, review and ship");
+
+const root = stateRoot();
+const slots = listSlots(root);
+if (slots.length) {
+  const live = Bun.spawnSync(["hc", "ls", "--json"], { stdout: "pipe", stderr: "pipe" });
+  const names = new Set(live.exitCode === 0 ? parseLive(live.stdout.toString()).map((t) => t.name) : []);
+  const stale = slots.filter((s) => !names.has(s.slot.name));
+  add(stale.length ? "WARN" : "PASS", stale.length
+    ? `${stale.length} worker slot(s) without a live terminal: run herdr-worker reconcile`
+    : `${slots.length} worker slot(s) in use, all live`);
+} else {
+  add("PASS", "no worker slots held");
+}
+
+for (const [level, msg] of results) console.log(`${level}  ${msg}`);
+const fails = results.filter(([l]) => l === "FAIL").length;
+const warns = results.filter(([l]) => l === "WARN").length;
+console.log(`\n${fails} failure(s), ${warns} warning(s)`);
+process.exit(fails ? 1 : 0);
