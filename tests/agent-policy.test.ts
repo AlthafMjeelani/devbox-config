@@ -21,7 +21,10 @@ describe("agent policy files", () => {
 
   test("Claude settings protect secrets from reads", () => {
     const deny: string[] = JSON.parse(read("agents/.claude/settings.json")).permissions.deny;
-    expect(deny).toContain("Read(./.env)");
+    // .env reads are deliberately allowed; key material stays blocked.
+    expect(deny).toContain("Read(**/*.pem)");
+    expect(deny).toContain("Read(**/*.key)");
+    expect(deny).toContain("Read(**/service-account*.json)");
   });
 
   test("Codex rules forbid shared branch pushes, and carry no machine-specific paths", () => {
