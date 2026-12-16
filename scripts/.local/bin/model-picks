@@ -1,0 +1,61 @@
+#!/usr/bin/env bun
+// model-picks - choose your models and a default per provider, then apply them to Pi and Herdr workers.
+//
+//   model-picks list                          show the chosen models (* marks each default)
+//   model-picks add <provider> <model>        choose a model
+//   model-picks remove <provider> <model>     drop a model
+//   model-picks default <provider> <model>    make a model its provider's default (adds it if needed)
+//   model-picks pi-provider <provider>        whose default Pi workers use
+//   model-picks apply                         write Pi's enabledModels and the `standard` worker tier
+//   model-picks check                         validate the picks file
+//
+// Providers: Pi's names (anthropic, openai-codex, ...) plus `agy` for Antigravity workers.
+// File: ~/.config/agents/model-picks.json (override with MODEL_PICKS). `add` and friends also apply.
+import { addModel, apply, loadPicks, paths, removeModel, savePicks, setDefault, type Picks } from "../../../agents/.pi/agent/lib/model-picks";
+
+// Providers Pi is signed in to, so that unlisted ones stay unrestricted.
+function signedIn(): string[] {
+  const r = Bun.spawnSync(["pi", "--list-models"], { stdout: "pipe", stderr: "pipe" });
+  const rows = r.exitCode === 0 ? r.stdout.toString().trim().split("\n").slice(1) : [];
+  const names = rows.map((l) => l.trim().split(/\s+/)[0]).filter(Boolean);
+  if (!names.length) throw new Error("could not list Pi's models (`pi --list-models`); sign in with /login first");
+  return names;
+}
+
+function commit(picks: Picks) {
+  const needsPi = Object.keys(picks.providers).some((p) => p !== "agy");
+  const lines = apply(picks, needsPi ? signedIn() : []);
+  savePicks(picks);
+  for (const line of lines) console.log(line);
+}
+
+function main(argv: string[]) {
+  const [cmd, provider, model] = argv;
+  const need = (n: number) => { if (argv.length !== n) throw new Error("wrong arguments (run model-picks --help)"); };
+  if (!cmd || cmd === "--help" || cmd === "-h") {
+    console.log("usage: model-picks list | add|remove|default <provider> <model> | pi-provider <provider> | apply | check");
+    return;
+  }
+  const picks = loadPicks();
+  if (cmd === "list") {
+    const all = Object.entries(picks.providers);
+    if (!all.length) console.log("no models chosen: every model is available");
+    for (const [name, p] of all) {
+      console.log(`${name}${picks.piProvider === name ? "  (Pi workers)" : ""}`);
+      for (const m of p.models) console.log(`  ${m === p.default ? "*" : " "} ${m}`);
+    }
+  } else if (cmd === "check") { need(1); console.log(`ok: ${paths().picks}`); }
+  else if (cmd === "apply") { need(1); commit(picks); }
+  else if (cmd === "add") { need(3); addModel(picks, provider, model); commit(picks); }
+  else if (cmd === "remove") { need(3); removeModel(picks, provider, model); commit(picks); }
+  else if (cmd === "default") { need(3); setDefault(picks, provider, model); commit(picks); }
+  else if (cmd === "pi-provider") {
+    need(2);
+    if (!picks.providers[provider]) throw new Error(`choose a model for ${provider} first`);
+    picks.piProvider = provider;
+    commit(picks);
+  } else throw new Error(`unknown command: ${cmd}`);
+}
+
+try { main(process.argv.slice(2)); }
+catch (e) { console.error(`model-picks: ${(e as Error).message}`); process.exit(1); }

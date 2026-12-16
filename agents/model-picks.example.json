@@ -1,0 +1,7 @@
+{
+  "providers": {
+    "openai-codex": { "models": ["<model-a>", "<model-b>"], "default": "<model-a>" },
+    "anthropic": { "models": ["<model-c>"], "default": "<model-c>" }
+  },
+  "piProvider": "openai-codex"
+}
