@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { addModel, apply, filterModels, loadPicks, piPatterns, removeModel, setDefault, type Picks } from "../agents/.pi/agent/lib/model-picks";
@@ -67,5 +67,36 @@ describe("model picks", () => {
     writeFileSync(files.tiers, "{oops");
     expect(() => apply({ providers: { anthropic: { models: ["m"], default: "m" } } }, [], files)).toThrow(/not valid JSON/);
     expect(() => readFileSync(files.settings)).toThrow();
+  });
+});
+
+describe("model-picks command", () => {
+  // Runs the real script against a fake `pi` that prints the given model list and exits 0.
+  const add = (listing: string) => {
+    const dir = mkdtempSync(resolve(tmpdir(), "picks-cli-"));
+    writeFileSync(resolve(dir, "pi"), `#!/bin/sh\ncat <<'END'\n${listing}\nEND\n`, { mode: 0o755 });
+    const r = Bun.spawnSync([process.execPath, resolve(import.meta.dir, "../scripts/.local/bin/model-picks"), "add", "alpha", "a1"], {
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, MODEL_PICKS: resolve(dir, "picks.json"),
+        PI_CODING_AGENT_DIR: dir, AGENT_TIERS: resolve(dir, "tiers.json") },
+      stdout: "pipe", stderr: "pipe",
+    });
+    const read = (f: string) => existsSync(resolve(dir, f)) ? json(resolve(dir, f)) : undefined;
+    const out = { code: r.exitCode, stderr: r.stderr.toString(), picks: read("picks.json"), settings: read("settings.json") };
+    rmSync(dir, { recursive: true, force: true });
+    return out;
+  };
+
+  test("a signed-out Pi writes nothing", () => {
+    const r = add("No models available. Use /login to log into a provider. See:\n  /opt/pi/docs/providers.md\n  /opt/pi/docs/models.md");
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toContain("/login");
+    expect(r.picks).toBeUndefined();
+    expect(r.settings).toBeUndefined();
+  });
+
+  test("providers come from the model table", () => {
+    const r = add("provider  model  context\nalpha     a1     128K\nbeta      b1     128K");
+    expect(r.code).toBe(0);
+    expect(r.settings.enabledModels).toEqual(["alpha/a1", "beta/**"]);
   });
 });
