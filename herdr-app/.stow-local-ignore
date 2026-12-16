@@ -1,0 +1,3 @@
+# Herdr refuses to load a mod that links outside its folder, so the Makefile copies this one instead.
+^/\.config/herdr-app/mods/side-tabs
+^/README.*

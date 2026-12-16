@@ -68,11 +68,17 @@ list:
 	@echo "Other packages (install explicitly):"
 	@for p in $(filter-out $(DEFAULT_PACKAGES),$(ALL_PACKAGES)); do echo "  $$p"; done
 
+# Herdr mods that import their own files must be real files: the app rejects links that leave the mod folder.
+COPIED_MODS := herdr-app/.config/herdr-app/mods/side-tabs
+copy-mods = $(if $(filter herdr-app,$(1)),@for m in $(COPIED_MODS); do d="$(TARGET)/$${m\#herdr-app/}"; mkdir -p "$$d"; for f in "$(DIR)/$$m"/*; do rm -f "$$d/$${f\#\#*/}"; cp "$$f" "$$d/"; done; done)
+
 stow:
 	$(STOW) -d $(DIR) -t $(TARGET) $(STOW_FLAGS) -S $(PKG)
+	$(call copy-mods,$(PKG))
 
 restow:
 	$(STOW) -d $(DIR) -t $(TARGET) $(STOW_FLAGS) -R $(PKG)
+	$(call copy-mods,$(PKG))
 
 unstow:
 	$(STOW) -d $(DIR) -t $(TARGET) $(STOW_FLAGS) -D $(PKG)
@@ -93,9 +99,11 @@ agent-doctor:
 # Per-package convenience targets: make stow-opencode / unstow-nvim / restow-tmux
 stow-%:
 	$(STOW) -d $(DIR) -t $(TARGET) $(STOW_FLAGS) -S $*
+	$(call copy-mods,$*)
 
 unstow-%:
 	$(STOW) -d $(DIR) -t $(TARGET) $(STOW_FLAGS) -D $*
 
 restow-%:
 	$(STOW) -d $(DIR) -t $(TARGET) $(STOW_FLAGS) -R $*
+	$(call copy-mods,$*)
