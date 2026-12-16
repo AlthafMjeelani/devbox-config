@@ -1,4 +1,5 @@
-// /pick          choose models per provider: Space adds or removes, d sets the provider's default.
+// /pick          choose models per provider: Space adds or removes, d sets the provider's default,
+//                Enter switches to the highlighted model now (and adds it), Esc saves and closes.
 // /provider <p>  switch to that provider's default model.
 // Selecting a model you did not choose only warns: Tab in Pi's /model still reaches every signed-in model.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -27,6 +28,7 @@ export default function (pi: ExtensionAPI) {
 
       let index = 0;
       let changed = false;
+      let use: (typeof models)[number] | undefined;
       await ctx.ui.custom<void>((tui, theme, keybindings, done) => ({
         render(width: number) {
           const start = Math.max(0, Math.min(index - ROWS / 2, models.length - ROWS));
@@ -40,7 +42,7 @@ export default function (pi: ExtensionAPI) {
           return [
             theme.fg("accent", theme.bold("Models  ✓ chosen  ★ default")),
             ...rows,
-            theme.fg("dim", `${index + 1}/${models.length}  Space add/remove · d default · Esc save`.slice(0, width)),
+            theme.fg("dim", `${index + 1}/${models.length}  [Space] add/remove  [d] default  [Enter] use now  [Esc] save`.slice(0, width)),
           ];
         },
         handleInput(data: string) {
@@ -51,18 +53,29 @@ export default function (pi: ExtensionAPI) {
             (picks.providers[m.provider]?.models.includes(m.id) ? removeModel : addModel)(picks, m.provider, m.id);
             changed = true;
           } else if (matchesKey(data, "d")) { setDefault(picks, m.provider, m.id); changed = true; }
-          else if (keybindings.matches(data, "tui.select.cancel") || keybindings.matches(data, "tui.select.confirm")) return done();
+          else if (keybindings.matches(data, "tui.select.confirm")) {
+            // Using a model also chooses it, so switching never triggers the "not chosen" warning.
+            if (!picks.providers[m.provider]?.models.includes(m.id)) { addModel(picks, m.provider, m.id); changed = true; }
+            use = m;
+            return done();
+          } else if (keybindings.matches(data, "tui.select.cancel")) return done();
           tui.requestRender();
         },
         invalidate() {},
       }));
 
-      if (!changed) return;
-      try {
-        const lines = apply(picks, models.map((m) => m.provider));
-        savePicks(picks);
-        ctx.ui.notify(["Model picks saved", ...lines].join("\n"), "info");
-      } catch (e) { ctx.ui.notify((e as Error).message, "error"); }
+      if (changed) {
+        try {
+          const lines = apply(picks, models.map((m) => m.provider));
+          savePicks(picks);
+          ctx.ui.notify(["Model picks saved", ...lines].join("\n"), "info");
+        } catch (e) { return ctx.ui.notify((e as Error).message, "error"); }
+      }
+      // After saving, so the switch sees the new picks.
+      if (use) {
+        const model = ctx.modelRegistry.find(use.provider, use.id);
+        if (!model || !(await pi.setModel(model))) ctx.ui.notify(`${use.provider}/${use.id} is not available: check /login`, "error");
+      }
     },
   });
 
