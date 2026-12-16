@@ -1,10 +1,11 @@
 // /pick          choose models per provider: Space adds or removes, d sets the provider's default,
 //                Enter switches to the highlighted model now (and adds it), Esc saves and closes.
+//                / searches: type part of a name, Enter keeps the results, Esc clears the search.
 // /provider <p>  switch to that provider's default model.
 // Selecting a model you did not choose only warns: Tab in Pi's /model still reaches every signed-in model.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey } from "@earendil-works/pi-tui";
-import { addModel, apply, loadPicks, removeModel, savePicks, setDefault, type Picks } from "../lib/model-picks";
+import { decodePrintableKey, Key, matchesKey } from "@earendil-works/pi-tui";
+import { addModel, apply, filterModels, loadPicks, removeModel, savePicks, setDefault, type Picks } from "../lib/model-picks";
 
 const ROWS = 16;
 
@@ -28,37 +29,59 @@ export default function (pi: ExtensionAPI) {
 
       let index = 0;
       let changed = false;
+      let query = "";
+      let typing = false;
       let use: (typeof models)[number] | undefined;
       await ctx.ui.custom<void>((tui, theme, keybindings, done) => ({
         render(width: number) {
-          const start = Math.max(0, Math.min(index - ROWS / 2, models.length - ROWS));
-          const rows = models.slice(start, start + ROWS).map((m, i) => {
+          const shown = filterModels(models, query);
+          const start = Math.max(0, Math.min(index - ROWS / 2, shown.length - ROWS));
+          const rows = shown.slice(start, start + ROWS).map((m, i) => {
             const chosen = picks.providers[m.provider];
             const mark = chosen?.default === m.id ? "★" : chosen?.models.includes(m.id) ? "✓" : " ";
             const here = start + i === index;
             const text = `${here ? "›" : " "} [${mark}] ${m.provider}/${m.id}`.slice(0, width);
             return here ? theme.fg("accent", text) : text;
           });
+          const keys = typing
+            ? "[Enter] keep results  [Space] add/remove  [Esc] clear"
+            : "[/] search  [Space] add/remove  [d] default  [Enter] use now  [Esc] " + (query ? "clear" : "save");
           return [
             theme.fg("accent", theme.bold("Models  ✓ chosen  ★ default")),
-            ...rows,
-            theme.fg("dim", `${index + 1}/${models.length}  [Space] add/remove  [d] default  [Enter] use now  [Esc] save`.slice(0, width)),
+            ...(typing || query ? [`Search: ${query}${typing ? "▌" : ""}`.slice(0, width)] : []),
+            ...(rows.length ? rows : ["  no matching models"]),
+            theme.fg("dim", `${rows.length ? index + 1 : 0}/${shown.length}  ${keys}`.slice(0, width)),
           ];
         },
         handleInput(data: string) {
-          const m = models[index];
-          if (keybindings.matches(data, "tui.select.up")) index = (index + models.length - 1) % models.length;
-          else if (keybindings.matches(data, "tui.select.down")) index = (index + 1) % models.length;
+          const shown = filterModels(models, query);
+          const m = shown[index];
+          const typed = decodePrintableKey(data) ?? (data.length === 1 && data > " " && data <= "~" ? data : undefined);
+          const search = (next: string) => { query = next; index = 0; };
+          if (keybindings.matches(data, "tui.select.up")) index = (index + shown.length - 1) % (shown.length || 1);
+          else if (keybindings.matches(data, "tui.select.down")) index = (index + 1) % (shown.length || 1);
           else if (matchesKey(data, Key.space)) {
+            if (!m) return;
             (picks.providers[m.provider]?.models.includes(m.id) ? removeModel : addModel)(picks, m.provider, m.id);
             changed = true;
-          } else if (matchesKey(data, "d")) { setDefault(picks, m.provider, m.id); changed = true; }
+          } else if (keybindings.matches(data, "tui.select.cancel")) {
+            // Esc clears a search first, so it never closes the screen by surprise.
+            if (!typing && !query) return done();
+            typing = false;
+            search("");
+          } else if (typing) {
+            if (matchesKey(data, Key.backspace)) search(query.slice(0, -1));
+            else if (keybindings.matches(data, "tui.select.confirm")) typing = false;
+            else if (typed) search(query + typed);
+          } else if (matchesKey(data, "/")) typing = true;
+          else if (matchesKey(data, "d")) { if (m) { setDefault(picks, m.provider, m.id); changed = true; } }
           else if (keybindings.matches(data, "tui.select.confirm")) {
+            if (!m) return;
             // Using a model also chooses it, so switching never triggers the "not chosen" warning.
             if (!picks.providers[m.provider]?.models.includes(m.id)) { addModel(picks, m.provider, m.id); changed = true; }
             use = m;
             return done();
-          } else if (keybindings.matches(data, "tui.select.cancel")) return done();
+          }
           tui.requestRender();
         },
         invalidate() {},

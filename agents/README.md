@@ -41,7 +41,7 @@ On Codex models it also records Pi's remaining quota in `~/.local/state/devbox/u
 
 `/pick` in Pi (or `model-picks` in a shell) keeps your chosen models and a default per provider in `~/.config/agents/model-picks.json`; see `agents/model-picks.example.json`.
 It limits Pi's `Ctrl+P` cycle and the default `/model` list (`Tab` shows all) from the next Pi start and sets the `standard` model of `claude`, `codex`, `antigravity` and `pi` workers.
-In `/pick`, `Enter` switches to the highlighted model at once; `/provider <name>` switches to a provider's default.
+In `/pick`, `/` searches and `Enter` switches to the highlighted model at once; `/provider <name>` switches to a provider's default.
 Saving from `/scoped-models` replaces the list until the next `model-picks apply`.
 After signing in to a new provider, run `model-picks apply` so it is not left out of the cycle.
 
