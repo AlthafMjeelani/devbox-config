@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 // agent-route - pick the model tier and reasoning effort for a task, for any agent.
 //
-//   agent-route "task description" [--files N] [--independent N] [--mode auto|solo|assisted|multi] [--engine claude|codex|agy|all] [--json]
+//   agent-route "task description" [--files N] [--independent N] [--mode auto|solo|assisted|multi] [--engine claude|codex|agy|pi|all] [--json]
 //   --independent N   number of independent writable units (MULTI needs 2+); --mode SOLO is escalated when risk is high.
 //   agent-route --tier "task"      Print only the tier (fast|standard|deep); used by `crew --profile auto`.
 //   agent-route --effort "task"    Print only the effort (low|medium|high); used by `crew --profile auto`.
-// Engines: claude, codex and agy (Antigravity) are the supported ones; `all` prints those three.
-// opencode and pi still have launchers for an explicit --engine, but are not in `all`.
+// Engines: claude, codex, agy (Antigravity) and pi are the supported ones; `all` prints those four.
+// opencode still has a launcher for an explicit --engine, but is not in `all`.
 //
 // Default is cheap: low effort. It escalates only on risk or size signals (security, auth, payments,
 // migrations, concurrency, architecture, many files). Tune the word lists below.
@@ -92,7 +92,7 @@ const LAUNCHERS: Record<string, (model: string, effort: Effort) => string> = {
 };
 
 // The engines `all` prints. agy is the Antigravity CLI; its model names come from `agent-model agy`.
-const DEFAULT_ENGINES = ["claude", "codex", "agy"];
+const DEFAULT_ENGINES = ["claude", "codex", "agy", "pi"];
 
 export function command(engine: string, tier: Tier, effort: Effort): string {
   if (!LAUNCHERS[engine]) throw new Error(`no launcher for engine '${engine}'`);

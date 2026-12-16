@@ -59,7 +59,7 @@ agent-route "short task description" --files <expected file count>
 ```
 
 It prints the tier, the effort, and the launch command for `claude`, `codex` and `agy`.
-Use `--engine claude|codex|agy` to print one engine only.
+Use `--engine claude|codex|agy|pi` to print one engine only.
 Use `--tier` or `--effort` to print only that value.
 
 Follow the output:

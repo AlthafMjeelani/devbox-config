@@ -3,7 +3,7 @@
 //
 //   agent-doctor            print PASS / WARN / FAIL per check; exit 1 only when a check FAILs
 //
-// Checks: policy validity, installed tools (hc, claude, codex, agy), model slots for allowed providers,
+// Checks: policy validity, installed tools (hc, claude, codex, agy, pi), model slots for allowed providers,
 // the orchestration marker in agents/AGENTS.md, gate's evidence commands, and worker slots that no
 // longer have a live Herdr terminal.
 import fs from "node:fs";
@@ -29,7 +29,7 @@ try {
   add("FAIL", (e as Error).message);
 }
 
-for (const tool of ["hc", "claude", "codex", "agy", "git", "jq"]) {
+for (const tool of ["hc", "claude", "codex", "agy", "pi", "git", "jq"]) {
   add(has(tool) ? "PASS" : (policy && policy.allowed_providers.includes(tool) ? "FAIL" : "WARN"),
     `${tool} ${has(tool) ? "found" : "not on PATH"}`);
 }

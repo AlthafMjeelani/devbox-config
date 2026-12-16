@@ -3,7 +3,7 @@
   "runtime": "herdr",
   "mode": "auto",
   "provider_mode": "inherit",
-  "allowed_providers": ["codex", "claude", "agy"],
+  "allowed_providers": ["codex", "claude", "agy", "pi"],
   "max_delegated_active": 2,
   "max_nested_depth": 0,
   "max_repair_rounds": 2,
