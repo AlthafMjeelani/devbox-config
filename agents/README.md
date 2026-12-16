@@ -34,6 +34,8 @@ Sign in once with `/login` inside Pi.
 Pi has no permission prompts or sandbox: it runs shell commands and file edits without asking.
 Its `settings.json` and `auth.json` stay machine-local and untracked.
 `herdr-worker launch --engine pi` runs Pi as a visible worker (see the `agent-orchestration` skill).
+The `usage-status` extension shows 5h and 7d quota from `ai-usage` in Pi's footer for Codex and Claude models.
+On Codex models it also records Pi's remaining quota in `~/.local/state/devbox/usage.json` and sets `DEVBOX_USAGE_FILE`, so `herdr-worker` can budget Pi workers.
 
 ## Shared Skills
 
