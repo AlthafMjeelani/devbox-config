@@ -44,4 +44,4 @@ except Exception: pass
   [[ -n "$cid" ]] && client_arg=(-C "$cid")
 fi
 
-rex "${client_arg[@]}" do session.select session_id="$id"
+rex "${client_arg[@]}" 'do' session.select session_id="$id"

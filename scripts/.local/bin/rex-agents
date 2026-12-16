@@ -82,7 +82,7 @@ case "$cmd" in
     "$REX" events --json | while IFS= read -r line; do
       case "$line" in *program_status_changed*) ;; *) continue ;; esac
       state=""
-      for s in blocked done error; do case "$line" in *"\"$s\""*) state="$s"; break ;; esac; done
+      for s in blocked 'done' error; do case "$line" in *"\"$s\""*) state="$s"; break ;; esac; done
       [ -n "$state" ] || continue
       printf '%s agent %s\n' "$(date +%H:%M:%S)" "$state"
       if command -v osascript >/dev/null 2>&1; then

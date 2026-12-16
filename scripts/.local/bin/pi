@@ -9,6 +9,7 @@ for bin in $(printf '%s\n' "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin | sort -
   [ -x "$bin/pi" ] && [ -x "$bin/node" ] || continue
   # Package commands call npm, which must belong to the same Node as Pi.
   case "${1:-}" in update|install|remove) export PATH="$bin:$PATH" ;; esac
+  # shellcheck disable=SC2093  # the loop ends here on purpose: exec the first match
   exec "$bin/node" "$bin/pi" "$@"
 done
 
