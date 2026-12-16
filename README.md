@@ -12,7 +12,7 @@ cd ~/devbox-config
 
 Then restart your terminal and your agents, and ask one of them: "list your skills".
 
-`setup.sh` is safe to re-run. It installs prerequisites, backs up any file that would block Stow (into `~/.devbox-config-backup/`, nothing is deleted), assigns the shared skills to all seven agents, links every package, and on macOS installs SwiftBar with the menu bar plugins. Want to preview first? `./setup.sh --dry-run`.
+`setup.sh` is safe to re-run. It installs prerequisites (including Bash 4 or newer, which several scripts need and macOS does not ship), backs up any file that would block Stow (into `~/.devbox-config-backup/`, nothing is deleted), assigns the shared skills to all seven agents, links every package, and on macOS installs SwiftBar with the menu bar plugins. Want to preview first? `./setup.sh --dry-run`.
 
 ## Everyday commands
 
@@ -194,7 +194,7 @@ Full catalog: [`docs/DESIGN-SKILLS.md`](docs/DESIGN-SKILLS.md).
 ### What the script automates
 
 ```sh
-brew install git stow make jq oven-sh/bun/bun      # or pacman / apt
+brew install git stow make jq bash oven-sh/bun/bun # or pacman / apt
 mkdir -p ~/.agents/skills
 make agents-sync && make stow
 make stow PKG="zsh zshenv zprofile"                  # optional shell setup

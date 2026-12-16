@@ -30,7 +30,7 @@ jobs:
 
       - name: Install tools
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then brew install stow jq; else sudo apt-get update -y && sudo apt-get install -y stow jq; fi
+          if [ "$RUNNER_OS" = macOS ]; then brew install stow jq bash; else sudo apt-get update -y && sudo apt-get install -y stow jq; fi
 
       - name: Generated agents are in sync
         run: ./scripts/.local/bin/agents-sync --check

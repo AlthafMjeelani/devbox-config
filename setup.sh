@@ -5,7 +5,7 @@
 #   cd ~/devbox-config && ./setup.sh
 #
 # What it does (safe to re-run):
-#   1. Installs prerequisites (git, stow, make, jq, bun) with brew / pacman / apt.
+#   1. Installs prerequisites (git, stow, make, jq, bash 4+, bun) with brew / pacman / apt.
 #   2. Backs up files that would block Stow into ~/.devbox-config-backup/<timestamp>/.
 #   3. Syncs agent skills and subagents (agents-sync) and symlinks every package with Stow.
 #   4. Creates ~/.codex/config.toml from the template if you have none.
@@ -86,6 +86,18 @@ if [ "$INSTALL" = 1 ] && [ ${#missing[@]} -gt 0 ]; then
   install_pkgs "${missing[@]}"
 elif [ ${#missing[@]} -gt 0 ]; then
   [ "$DRY" = 1 ] || die "Missing: ${missing[*]} (re-run without --no-install)."
+fi
+# Several scripts need bash 4+ (associative arrays, mapfile); macOS ships 3.2 as /bin/bash.
+bash_ok() { bash -c '((BASH_VERSINFO[0] >= 4))' 2>/dev/null; }
+if ! bash_ok; then
+  if [ "$INSTALL" = 1 ]; then
+    warn "Installing bash 4+"
+    install_pkgs bash
+    hash -r
+    [ "$DRY" = 1 ] || bash_ok || die "bash 4+ is installed but not first on PATH (add Homebrew's bin before /bin)."
+  else
+    [ "$DRY" = 1 ] || die "bash 4+ is required (brew install bash)."
+  fi
 fi
 if ! have bun && [ ! -x "$HOME/.bun/bin/bun" ]; then
   if [ "$INSTALL" = 1 ]; then
