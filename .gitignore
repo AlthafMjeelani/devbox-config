@@ -73,3 +73,6 @@ opencode/.opencode/bun.lock*
 
 # Claude desktop account-synced skills (account-specific)
 agents/skills/synced/
+
+# Python bytecode
+__pycache__/
