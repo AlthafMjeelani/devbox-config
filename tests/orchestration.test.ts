@@ -354,3 +354,36 @@ describe("worker auto-close", () => {
     expect(worker.closeIfDone(hcWith("idle", false), w)).toBe("gone");
   });
 });
+
+describe("worker tabs", () => {
+  const ls = JSON.stringify({ spaces: [{ id: "sp1", tabs: [{ id: "tb1", terminals: [{ terminal: "t1" }] }] }] });
+
+  test("finds the space and tab of a terminal, and nothing outside the app", () => {
+    expect(worker.locate(ls, "t1")).toEqual({ space: "sp1", tab: "tb1" });
+    for (const [out, id] of [[ls, "t9"], [ls, undefined], ["", "t1"], ["{}", "t1"]] as const)
+      expect(worker.locate(out, id)).toBeUndefined();
+  });
+
+  test("a launch from a space labels the worker for a tab there", () => {
+    const brief = path.join(tmp, "B.md");
+    fs.writeFileSync(brief, "do it");
+    const root = path.join(tmp, "tabs");
+    worker.startRun(root, "run-a");
+    const plan = (space?: string) => worker.planLaunch({
+      root, policy, runId: "run-a", name: "rev-1", role: "reviewer", engine: "claude", tier: "fast",
+      cwd: tmp, brief, now: new Date(), allowDefault: false, dryRun: true, space,
+    }, undefined).plan.hc;
+    expect(plan("sp1")).toContain("herdr.space=sp1");
+    expect(plan().join(" ")).not.toContain("herdr.space");
+  });
+});
+
+describe("brief delivery", () => {
+  const hcAt = (status: string) => ({ run: (args: string[]) => ({ code: 0, stderr: "",
+    stdout: args[0] === "ls" ? JSON.stringify({ terminals: [{ name: "w1", address: "t1", turn: 0, status }] }) : "ready prompt" }) });
+
+  test("a working agent counts as started even when its turn count does not move", () => {
+    expect(() => worker.deliverBrief(hcAt("working"), "w1", "go", () => {})).not.toThrow();
+    expect(() => worker.deliverBrief(hcAt("idle"), "w1", "go", () => {})).toThrow(/never started/);
+  });
+});
