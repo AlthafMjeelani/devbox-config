@@ -18,7 +18,10 @@
 #                                        --commandcode,
 #                                        --headless (accepted for compatibility; tasked runs
 #                                        are always bounded), --profile fast|standard|deep|auto,
-#                                        --start <ref> (branch start-point).
+#                                        --start <ref> (branch start-point),
+#                                        --keep-base (with --resume, keep counting commits from
+#                                        the first start), --dispatch-id <id> (record <id> once
+#                                        launched; used by crew run).
 #   crew status [branch] [--all]  Report crewmates: engine, profile, model, running/done, commits, last log line.
 #   crew logs <branch> [-f]       Print (or follow with -f) a crewmate's captured output.
 #   crew watch [-n SECS] [-1] [--all]  Notify (notify-send + bell) when a crewmate finishes/blocks.
@@ -27,9 +30,17 @@
 #   crew stop <branch>           Stop the session and retain worktree and logs.
 #   crew cleanup <branch>        Remove a clean, integrated worker worktree and branch.
 #   crew run check <plan.json>    Validate a milestone plan and print the dispatch order.
+#   crew run start <plan.json>    Dispatch the plan with a detached autopilot; again to resume.
 #   crew run status <plan.json>   Show each milestone's state.
+#   crew run autopilot <run>      The autopilot loop, in the foreground.
+#   crew run release <run> <id>   Release a plan hold, or retry a resolved merge hold.
+#   crew run retry <run> <id> [note]  Resume a blocked or failed milestone.
+#   crew run stop <run>           Stop the autopilot; crewmates keep running.
+#   crew events [run]             Print unread run events and mark them read.
+#   crew wait [run] [--timeout SECONDS]  Block until there is an unread run event.
 #   crew state <branch>           Print one crewmate's state as: state<TAB>commits<TAB>blocked reason.
 #   crew state-dir                Print this repo's crew state directory.
+#   crew backend                  Print the backend `crew new` would use here.
 #   crew help                     Show this help.
 #
 # crew is scoped per repository: sessions and state are namespaced by a repo key (stable
@@ -498,12 +509,14 @@ herdr_spawn() {
 }
 
 cmd_new() {
-	local branch="" start="" task="" attach=0 resume=0 engine="opencode" profile="standard"
+	local branch="" start="" task="" attach=0 resume=0 keep_base=0 dispatch="" engine="opencode" profile="standard"
 	while [ $# -gt 0 ]; do
 		case "$1" in
 			-b|--branch) shift; branch="${1:-}" ;;
 			--attach) attach=1 ;;
 			--resume) resume=1 ;;
+			--keep-base) keep_base=1 ;;
+			--dispatch-id) shift; dispatch="${1:-}" ;;
 			--claude) engine="claude" ;;
 			--codex) engine="codex" ;;
 			--kimi) engine="kimi" ;;
@@ -577,6 +590,9 @@ cmd_new() {
 	else
 		# Record crewmate metadata for `crew status` / `crew logs`.
 		mkdir -p "$sdir"
+		if [ "$keep_base" = 1 ] && [ "$resume" = 1 ] && [ -s "$sdir/base" ]; then
+			base=$(cat "$sdir/base")
+		fi
 		printf '%s\n' "$branch" > "$sdir/branch"
 		printf '%s\n' "$path"   > "$sdir/worktree"
 		printf '%s\n' "$name"   > "$sdir/session"
@@ -621,6 +637,8 @@ cmd_new() {
 				esac
 			fi
 		fi
+		# Written only after the launch, so `crew run` can tell an interrupted dispatch from a finished one.
+		[ -z "$dispatch" ] || printf '%s\n' "$dispatch" > "$sdir/dispatch"
 		printf 'crew %s ready in %s (%s, %s)\n' "$name" "$path" "$profile" "${model:-default}"
 		printf '  monitor: crew status %s   attach: crew attach %s\n' "$branch" "$branch"
 	fi
@@ -924,6 +942,8 @@ main() {
 		run)            exec "$SCRIPT_DIR/crew-run" "$@" ;;
 		state)          cmd_state "$@" ;;
 		state-dir)      repo_state_dir ;;
+		backend)        detect_backend; printf '\n' ;;
+		events|wait)    exec "$SCRIPT_DIR/crew-run" "$sub" "$@" ;;
 		logs|log)       cmd_logs "$@" ;;
 		watch)          cmd_watch "$@" ;;
 		ls|list)        cmd_ls "$@" ;;

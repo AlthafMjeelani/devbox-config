@@ -77,3 +77,46 @@ Add the Bun/TypeScript helper `scripts/.local/bin/crew-run` and route `crew run 
 
 Tests: Bun tests in `tests/crew-run.test.ts` for every check and every state.
 Out of scope: dispatching, autopilot, wake-up, stacking or merging branches.
+
+## Phase 3: autopilot (branch `feat/crew-run-autopilot`, stacked on phase 2)
+
+Commands:
+- `crew run start <plan.json>`: check the plan, copy it into the run directory, and launch the autopilot detached
+  (a tmux session, or `hc run --bg --outlive-parent` when `HC_TERMINAL_ID` is set). Running it again resumes the same run.
+  Refuse if the stored plan differs from the file, and say how to start a new run.
+- `crew run autopilot <run>`: the foreground loop. Single instance per run (lock that survives a crash safely). Uses no model.
+- `crew run release <run> <id>`: release a plan `hold`, or retry a merge hold after the conflict is resolved.
+- `crew run retry <run> <id>`: resume a blocked or failed milestone with `crew new --resume`, with an optional extra note.
+- `crew run stop <run>`: stop the autopilot only; crewmates keep running.
+- `crew events [run]`: print unread events and mark them read.
+- `crew wait [run] [--timeout SECONDS]`: block until there is an unread event, then print it like `crew events`.
+  Also return, with a clear message and non-zero exit, if the autopilot is not running.
+
+Dispatch:
+- Dispatch ready milestones in plan order, at most `concurrency` running at once.
+- Use `crew new -b <branch> --profile <tier>` plus the engine flag. opencode is the default and has NO flag.
+- No `needs`: start from the commit recorded when the run was started.
+- One parent: `--start <parent branch>`.
+- Several parents: start from the first, merge the others in the new worktree, then dispatch with `--resume`.
+  On conflict, abort the merge, hold the milestone and record an event. After the user resolves and commits,
+  `release` dispatches it. Make sure the merge commits do not count as the worker's own commits.
+- Never push, ship, force anything, or merge into a protected branch. Merges happen only inside a milestone's own worktree.
+
+Completion:
+- After exit 0, not blocked, with at least one commit, run `verify` with `bash -c` in the milestone worktree,
+  with a timeout (default 30 minutes) and output kept in the run directory.
+  Write `{verify, commit}` to the run state exactly as phase 2 reads it. Never rerun verify for the same commit.
+- Dependents of a blocked, failed or held milestone wait. Independent milestones continue.
+- A `crew new` that fails marks that milestone failed with its message; the autopilot keeps going.
+
+Events (append-only file in the run directory): blocked, failed, held (with the reason), and finished when nothing
+can progress without the user or everything is done. One event per transition, not repeated after a restart.
+The autopilot exits after `finished` only when all milestones are done; otherwise it keeps waiting for release or retry.
+
+Restart safety: everything needed is on disk; killing the autopilot at any point and starting it again must not
+dispatch a milestone twice.
+
+Tests: Bun tests with a fake engine, private tmux server and temporary repos, never the user's tmux or hc:
+success chain, stacked start, several parents, merge conflict and release, blocked, failed, verify failure,
+retry, concurrency limit, restart mid-run, second instance refused, `wait` and `events`.
+Out of scope: typing into the captain's terminal (phase 4), skills and gate changes (phase 5).

@@ -23,7 +23,7 @@ const env: Record<string, string> = {
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_SYSTEM: "/dev/null",
 };
-for (const key of ["TMUX", "TMUX_PANE", "HERDR_ENV", "REX_SESSION"]) delete env[key];
+for (const key of Object.keys(env)) if (/^(HC_|HERDR_|REX_|TMUX$|TMUX_PANE$)/.test(key)) delete env[key];
 
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -303,7 +303,7 @@ describe("crew run", () => {
       expect(run(dir, [crew, "run", sub, "none.json"]).err).toContain("cannot read");
       expect(run(dir, [crew, "run", sub]).code).toBe(2);
     }
-    expect(run(dir, [crew, "run", "start", "bad.json"]).code).toBe(2);
+    expect(run(dir, [crew, "run", "nonsense", "bad.json"]).code).toBe(2);
   });
 
   test("status refuses an invalid plan", () => {
