@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { addModel, apply, loadPicks, piPatterns, removeModel, setDefault, type Picks } from "../agents/.pi/agent/lib/model-picks";
+import { addModel, apply, filterModels, loadPicks, piPatterns, removeModel, setDefault, type Picks } from "../agents/.pi/agent/lib/model-picks";
 
 let dir: string;
 let files: { picks: string; settings: string; tiers: string };
@@ -14,6 +14,14 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("model picks", () => {
+  test("search matches every word against provider and model", () => {
+    const models = [{ provider: "anthropic", id: "claude-opus-5" }, { provider: "openai-codex", id: "gpt-6-codex" }];
+    expect(filterModels(models, "")).toEqual(models);
+    expect(filterModels(models, "OPUS anth")).toEqual([models[0]]);
+    expect(filterModels(models, "codex")).toEqual([models[1]]);
+    expect(filterModels(models, "zzz")).toEqual([]);
+  });
+
   test("the first model is the default, and removing it promotes the next", () => {
     const picks: Picks = { providers: {} };
     addModel(picks, "p", "a");

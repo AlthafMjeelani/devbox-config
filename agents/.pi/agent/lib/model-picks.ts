@@ -82,6 +82,12 @@ export function piPatterns(picks: Picks, signedIn: string[]): string[] | undefin
   ];
 }
 
+// Every word of the query must appear in "provider/model", in any order, ignoring case.
+export function filterModels<T extends { provider: string; id: string }>(models: T[], query: string): T[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return models.filter((m) => words.every((w) => `${m.provider}/${m.id}`.toLowerCase().includes(w)));
+}
+
 export function apply(picks: Picks, signedIn: string[], files = paths()): string[] {
   const done: string[] = [];
   // Read everything first: one broken file must not leave the others half applied.
