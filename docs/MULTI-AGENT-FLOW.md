@@ -121,6 +121,73 @@ Two milestones may share files only if one depends on the other.
 `crew` and `crew-run` still work for existing repositories and unrelated tasks until the migration is complete.
 The Herdr-native flow above does not use them.
 
+### `crew run` autopilot
+
+For work with dependencies, write the milestones in a `plan.json`:
+
+```json
+{
+  "run": "short-id",
+  "concurrency": 3,
+  "milestones": [
+    {"id": "api", "brief": "...", "needs": [], "tier": "standard", "why": "...",
+     "engine": "claude", "branch": "feat/x-api", "files": ["src/api/"], "verify": "bun test", "hold": false}
+  ]
+}
+```
+
+`run`, `milestones`, and each milestone's `id`, `brief`, `tier`, `why`, `branch`, `files` and `verify` are required.
+`concurrency` defaults to 3, `needs` to none, `engine` to `opencode` and `hold` to false.
+`engine` is one of `opencode`, `claude`, `codex`, `kimi`, `amp`, `commandcode` or `antigravity`.
+`files` are paths inside the repository; a glob counts as everything under the part before its first wildcard.
+Two milestones may share files only if one depends on the other, directly or through others.
+
+```bash
+crew run check plan.json      # every problem at once, or the dispatch order
+crew run start plan.json      # dispatch with a detached autopilot; run it again to resume
+crew run status plan.json     # waiting, ready, running, held, blocked, failed or done
+crew wait                     # block until something needs you (--timeout SECONDS)
+crew events                   # print unread events without waiting
+```
+
+#### What the autopilot does
+
+It is a plain script that uses no model tokens.
+`start` records the current commit, copies the plan and launches it detached: with `hc run --bg --outlive-parent` inside an `hc` terminal, otherwise in a tmux session.
+
+- Ready milestones start in plan order, at most `concurrency` at once.
+- A milestone without `needs` starts from the commit recorded by `start`.
+- With one parent it starts from the parent's branch.
+- With several parents it starts from the first and merges the others in its own worktree.
+- A finished crewmate with at least one commit is checked with `verify`, run by `bash -c` in its worktree.
+  The limit is 30 minutes (`CREW_VERIFY_TIMEOUT`, in seconds), and a commit is never verified twice.
+- It never pushes, ships or merges into a protected branch.
+
+A branch that already exists without a crewmate fails its milestone.
+A crewmate that already exists on a milestone's branch is taken as that milestone's work.
+
+#### When it needs you
+
+Events are `blocked`, `failed`, `held` (with the reason) and `finished`.
+Dependents of such a milestone wait, and independent milestones continue.
+`finished` means that everything is done, or that nothing can progress without you.
+The autopilot exits only when everything is done.
+
+```bash
+crew run release <run> <id>           # lift a plan `hold`, or continue after resolving a merge conflict
+crew run retry <run> <id> "<note>"    # resume a blocked or failed milestone with an optional note
+crew run stop <run>                   # stop the autopilot; crewmates keep running
+```
+
+For a merge conflict, run `git merge <parent>` in the worktree named by the event, resolve, commit, then `release`.
+A failed verification is judged per commit, so a retry has to produce a new commit to be verified again.
+
+To change a plan after `start`, give it a new `run` id and new branches.
+A run is kept in crew's per-repo state directory under `.runs/<run>/`, never in the worktree:
+the plan, state, events, `autopilot.log`, and the `verify/` and `dispatch/` output.
+The autopilot can be killed at any point and started again.
+`crew run autopilot <run>` runs it in the foreground.
+
 ## When not to use it
 
 - A single change: do it directly in SOLO mode.

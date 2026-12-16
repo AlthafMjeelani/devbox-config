@@ -1,10 +1,21 @@
 #!/usr/bin/env bun
-// crew-run - check a milestone plan and report where each milestone stands.
+// crew-run - check a milestone plan, dispatch it in dependency order and report its events.
 //
-//   crew run check <plan.json>    Report every problem in the plan, or print the dispatch order.
-//   crew run status <plan.json>   Show each milestone as waiting, ready, running, held, blocked, failed or done.
+//   crew run check <plan.json>      Report every problem in the plan, or print the dispatch order.
+//   crew run start <plan.json>      Start the run with a detached autopilot, or resume it.
+//   crew run status <plan.json>     Show each milestone as waiting, ready, running, held, blocked, failed or done.
+//   crew run autopilot <run>        The autopilot loop, in the foreground. Uses no model.
+//   crew run release <run> <id>     Release a plan hold, or retry a merge hold after resolving it.
+//   crew run retry <run> <id> [note]  Resume a blocked or failed milestone.
+//   crew run stop <run>             Stop the autopilot; crewmates keep running.
+//   crew events [run]               Print unread events and mark them read.
+//   crew wait [run] [--timeout SECONDS]  Block until there is an unread event.
 //
-// Run state lives in <crew per-repo state>/.runs/<run>/state.json, never in the worktree.
+// A run lives in <crew per-repo state>/.runs/<run>/, never in the worktree. Everything the
+// autopilot needs is there, so it can be killed at any point and started again.
+// It never pushes or ships, and merges only inside a milestone's own worktree.
+import { Database } from "bun:sqlite";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -21,8 +32,31 @@ export type Milestone = {
   branch: string; files: string[]; verify: string; hold: boolean;
 };
 export type Plan = { run: string; concurrency: number; milestones: Milestone[] };
-/** `commit` is the branch tip that was verified; a later commit needs verifying again. */
-export type RunRecord = { milestones: Record<string, { verify?: "passed" | "failed"; commit?: string }> };
+export type MilestoneRecord = {
+  verify?: "passed" | "failed";
+  /** The branch tip that was verified; a later commit needs verifying again. */
+  commit?: string;
+  /** Why verification failed, for the event. */
+  note?: string;
+  /** The autopilot owns the branch. */
+  claimed?: boolean;
+  /** A dispatch in progress; `crew new` records the token once the crewmate is launched. */
+  dispatch?: { token: string };
+  /** A launch that is owed: asked for by `retry`, or an interrupted dispatch. */
+  retry?: { note: string };
+  /** `crew new` or its preparation failed. */
+  error?: string;
+  /** A parent merge needs the user. */
+  hold?: string;
+  /** The plan's `hold` was lifted. */
+  released?: boolean;
+  /** The parents are merged; `merging` marks a merge the autopilot has not finished. */
+  merged?: boolean;
+  merging?: boolean;
+  /** Counts releases and retries, so a repeated outcome is a new event. */
+  attempt?: number;
+};
+export type RunRecord = { base?: string; backend?: string; milestones: Record<string, MilestoneRecord> };
 /** One crewmate as `crew state` reports it. `tip` is empty once the branch is gone. */
 export type Crewmate = { state: string; ahead: string; reason: string; tip: string };
 export type State = "waiting" | "ready" | "running" | "held" | "blocked" | "failed" | "done";
@@ -39,7 +73,7 @@ function branchProblem(branch: string): string | undefined {
     && Bun.spawnSync(["git", "check-ref-format", `refs/heads/${branch}`], quiet).exitCode === 0;
   if (!valid) return `invalid branch '${branch}'`;
   // The same guard `crew new` uses, so a plan that passes can be dispatched.
-  const guard = path.join(path.dirname(fs.realpathSync(import.meta.path)), "guard-default-branch");
+  const guard = path.join(scriptDir(), "guard-default-branch");
   if (Bun.spawnSync([guard, "check-branch", branch], quiet).exitCode !== 0) return `protected branch '${branch}'`;
 }
 
@@ -183,7 +217,10 @@ export function checkPlan(input: unknown): { problems: string[]; plan?: Plan; or
 }
 
 // A milestone's own state, or null when it has not been dispatched.
-function ownState(crewmate: Crewmate | undefined, record: RunRecord["milestones"][string] | undefined): [State, string] | null {
+function ownState(crewmate: Crewmate | undefined, record: MilestoneRecord | undefined): [State, string] | null {
+  if (record?.error) return ["failed", record.error];
+  if (record?.dispatch) return ["running", "dispatching"];
+  if (record?.retry) return ["ready", "retry requested"];
   const current = !crewmate?.tip || record?.commit === crewmate.tip;
   const verify = current ? record?.verify : undefined;
   if (!crewmate || crewmate.state === "none") return verify === "passed" ? ["done", ""] : null;
@@ -209,17 +246,28 @@ export function milestoneStates(plan: Plan, record: RunRecord, crewmates: Record
     let result = own.get(m.id);
     if (!result) {
       const pending = m.needs.filter((need) => own.get(need)?.[0] !== "done");
+      const { hold, released } = record.milestones[m.id] ?? {};
       if (pending.length) result = ["waiting", `needs ${pending.join(", ")}`];
-      else result = m.hold ? ["held", "hold set by plan"] : ["ready", ""];
+      else if (hold) result = ["held", hold];
+      else result = m.hold && !released ? ["held", "hold set by plan"] : ["ready", ""];
     }
     return { id: m.id, branch: m.branch, state: result[0], detail: result[1] };
   });
 }
 
-function command(args: string[]): string {
-  const r = Bun.spawnSync(args, { stdout: "pipe", stderr: "pipe" });
-  if (r.exitCode !== 0) throw new Error(r.stderr.toString().trim() || `${args.join(" ")} exited ${r.exitCode}`);
-  return r.stdout.toString();
+const scriptDir = () => path.dirname(fs.realpathSync(import.meta.path));
+const crewBin = () => path.join(scriptDir(), "crew");
+
+function attempt(args: string[], cwd?: string) {
+  // Bun only passes on later changes to process.env when it is given explicitly.
+  const r = Bun.spawnSync(args, { cwd, env: process.env, stdout: "pipe", stderr: "pipe" });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}
+
+function command(args: string[], cwd?: string): string {
+  const r = attempt(args, cwd);
+  if (r.code !== 0) throw new Error(r.err.trim() || `${args.join(" ")} exited ${r.code}`);
+  return r.out;
 }
 
 function readRecord(file: string): RunRecord {
@@ -234,11 +282,75 @@ function readRecord(file: string): RunRecord {
   return record as RunRecord;
 }
 
+function writeAtomic(file: string, content: string) {
+  fs.writeFileSync(`${file}.tmp`, content);
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+const readText = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "");
+
+// An exclusive SQLite transaction is a file lock the kernel drops when its process dies,
+// however it dies. Returns the unlock function, or nothing when someone else holds it.
+function tryLock(file: string, waitMs = 0): (() => void) | undefined {
+  const db = new Database(file);
+  try {
+    db.exec(`PRAGMA busy_timeout = ${waitMs}`);
+    db.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    db.close();
+    if (/locked|busy/i.test((error as Error).message)) return;
+    throw error;
+  }
+  return () => db.close();
+}
+
+/** Change state.json. The autopilot and the user's commands both write it. */
+function update<T>(dir: string, change: (record: RunRecord) => T): T {
+  const unlock = tryLock(path.join(dir, "state.lock"), 30_000);
+  if (!unlock) throw new Error(`run state in ${dir} is locked by another process`);
+  try {
+    const file = path.join(dir, "state.json");
+    const record = readRecord(file);
+    const result = change(record);
+    writeAtomic(file, `${JSON.stringify(record, null, 2)}\n`);
+    return result;
+  } finally {
+    unlock();
+  }
+}
+
+const updateMilestone = (dir: string, id: string, change: (m: MilestoneRecord) => void) =>
+  update(dir, (record) => change((record.milestones[id] ??= {})));
+
+const autopilotRunning = (dir: string) => {
+  const unlock = tryLock(path.join(dir, "autopilot.lock"));
+  unlock?.();
+  return !unlock;
+};
+
 // Crewmate state comes from crew itself, so blocked detection has one implementation.
-function readCrewmate(crew: string, branch: string): Crewmate {
-  const [state, ahead, ...reason] = command([crew, "state", branch]).replace(/\n$/, "").split("\t");
-  const tip = Bun.spawnSync(["git", "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { stdout: "pipe" });
-  return { state, ahead, reason: reason.join(" "), tip: tip.stdout.toString().trim() };
+function readCrewmate(branch: string): Crewmate {
+  const [state, ahead, ...reason] = command([crewBin(), "state", branch]).replace(/\n$/, "").split("\t");
+  const tip = attempt(["git", "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+  return { state, ahead, reason: reason.join(" "), tip: tip.out.trim() };
+}
+
+const stateRoot = () => command([crewBin(), "state-dir"]).trim();
+const dispatchMarker = (root: string, branch: string) => path.join(root, derivedNames(branch)[0].slice(6), "dispatch");
+
+/** The run record, crewmates and resulting states, as of now. */
+function snapshot(plan: Plan, root: string) {
+  const record = readRecord(path.join(root, ".runs", plan.run, "state.json"));
+  for (const m of plan.milestones) {
+    const own = record.milestones[m.id];
+    // The crewmate was launched; the autopilot just has not recorded it yet.
+    if (own?.dispatch && readText(dispatchMarker(root, m.branch)) === own.dispatch.token) {
+      delete own.dispatch;
+      delete own.retry;
+    }
+  }
+  const crewmates = Object.fromEntries(plan.milestones.map((m) => [m.id, readCrewmate(m.branch)]));
+  return { record, crewmates, states: milestoneStates(plan, record, crewmates) };
 }
 
 function loadPlan(file: string) {
@@ -256,7 +368,7 @@ function loadPlan(file: string) {
   }
   const result = checkPlan(input);
   if (!result.plan) throw new Error([`${file} has ${result.problems.length} problem(s):`, ...result.problems.map((p) => `  - ${p}`)].join("\n"));
-  return { plan: result.plan, order: result.order };
+  return { plan: result.plan, order: result.order, text };
 }
 
 function check(file: string) {
@@ -270,29 +382,545 @@ function check(file: string) {
 
 function status(file: string) {
   const { plan } = loadPlan(file);
-  const crew = path.join(path.dirname(fs.realpathSync(import.meta.path)), "crew");
-  const record = readRecord(path.join(command([crew, "state-dir"]), ".runs", plan.run, "state.json"));
-  const crewmates = Object.fromEntries(plan.milestones.map((m) => [m.id, readCrewmate(crew, m.branch)]));
   const rows = [
     ["MILESTONE", "STATE", "BRANCH", "DETAIL"],
-    ...milestoneStates(plan, record, crewmates).map((m) => [m.id, m.state, m.branch, m.detail]),
+    ...snapshot(plan, stateRoot()).states.map((m) => [m.id, m.state, m.branch, m.detail]),
   ];
   const widths = [0, 1, 2].map((i) => Math.max(...rows.map((row) => row[i].length)));
   for (const row of rows) console.log([...widths.map((w, i) => row[i].padEnd(w)), row[3]].join("  ").trimEnd());
 }
 
+function openRun(run: string) {
+  if (!NAME.test(run)) throw new Error(`invalid run id '${run}'`);
+  const root = stateRoot();
+  const dir = path.join(root, ".runs", run);
+  const planFile = path.join(dir, "plan.json");
+  if (!fs.existsSync(planFile)) throw new Error(`no run '${run}' in this repository (start one with: crew run start <plan.json>)`);
+  return { root, dir, planFile, plan: loadPlan(planFile).plan };
+}
+
+const mainWorktree = () => path.dirname(command(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]).trim());
+const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+// A tmux or hc server has its own environment, so the autopilot is given what crew depends on.
+// A fixed list: the rest of the environment may hold secrets and must not be written to disk.
+const PASSED_ENV = /^(PATH|HOME|SHELL|LANG|LC_ALL|LC_CTYPE|SSH_AUTH_SOCK|TMUX_TMPDIR|XDG_(STATE|CONFIG|DATA|CACHE)_HOME|GIT_CONFIG_(GLOBAL|SYSTEM)|(CREW|HERDR|REX)_\w+)$/;
+
+function launch(run: string, dir: string, backend: string) {
+  const root = mainWorktree();
+  const env = { ...process.env, CREW_BACKEND: backend };
+  const exports = Object.entries(env)
+    .filter(([key]) => PASSED_ENV.test(key) && key !== "CREW_MANAGED")
+    .map(([key, value]) => `export ${key}=${shellQuote(value!)}`);
+  const script = path.join(dir, "autopilot.sh");
+  const log = path.join(dir, "autopilot.log");
+  const start = [process.execPath, fs.realpathSync(import.meta.path), "autopilot", run].map(shellQuote).join(" ");
+  fs.writeFileSync(
+    script,
+    ["#!/usr/bin/env bash", ...exports, `cd ${shellQuote(root)} || exit 1`, `exec ${start} >> ${shellQuote(log)} 2>&1`, ""].join("\n"),
+    { mode: 0o700 },
+  );
+  fs.rmSync(path.join(dir, "autopilot.pid"), { force: true });
+  if (process.env.HC_TERMINAL_ID && Bun.which("hc")) {
+    // --no-notify: nothing is typed into the captain's terminal.
+    command(["hc", "run", "--bg", "--outlive-parent", "--no-notify", "--cwd", root, "bash", script]);
+  } else if (Bun.which("tmux")) {
+    const name = `crewrun_${path.basename(path.dirname(path.dirname(dir)))}_${run}`.replace(/[.:]/g, "_");
+    // A session left by a hung autopilot would block the name; the lock says none is running.
+    attempt(["tmux", "kill-session", "-t", `=${name}`]);
+    command(["tmux", "new-session", "-ds", name, "-c", root, "bash", script]);
+  } else {
+    throw new Error(`neither hc nor tmux can run the autopilot; run it yourself: crew run autopilot ${run}`);
+  }
+}
+
+async function start(file: string) {
+  const { plan, text } = loadPlan(file);
+  const root = stateRoot();
+  const dir = path.join(root, ".runs", plan.run);
+  const stored = path.join(dir, "plan.json");
+  fs.mkdirSync(dir, { recursive: true });
+  const unlock = tryLock(path.join(dir, "start.lock"), 30_000);
+  if (!unlock) throw new Error(`another 'crew run start' for '${plan.run}' is still working`);
+  try {
+    const resuming = fs.existsSync(stored);
+    if (resuming && !Bun.deepEquals(loadPlan(stored).plan, plan, true)) {
+      throw new Error(
+        `${file} differs from the plan run '${plan.run}' was started with (${stored}).\n` +
+          `To run the changed plan, give it a new 'run' id and new branches. To resume the old run: crew run start ${stored}`,
+      );
+    }
+    if (autopilotRunning(dir)) {
+      console.log(`autopilot for run '${plan.run}' is already running`);
+      return;
+    }
+    if (!resuming) {
+      const base = command(["git", "rev-parse", "--verify", "HEAD^{commit}"]).trim();
+      const backend = command([crewBin(), "backend"]).trim();
+      update(dir, (record) => Object.assign(record, { base, backend }));
+      for (const m of plan.milestones) {
+        if (readCrewmate(m.branch).state !== "none") console.log(`note: ${m.id} already has a crewmate on ${m.branch}; its state is used as is`);
+      }
+      writeAtomic(stored, text);
+    }
+    const { base, backend } = readRecord(path.join(dir, "state.json"));
+    launch(plan.run, dir, backend!);
+    for (let i = 0; !fs.existsSync(path.join(dir, "autopilot.pid")); i++) {
+      if (i >= 200) throw new Error(`the autopilot did not start; see ${path.join(dir, "autopilot.log")}`);
+      await Bun.sleep(100);
+    }
+    console.log(`run '${plan.run}' ${resuming ? "resumed" : "started"} from ${base!.slice(0, 12)}`);
+    console.log(`  wait: crew wait ${plan.run}   status: crew run status ${stored}   log: ${path.join(dir, "autopilot.log")}`);
+  } finally {
+    unlock();
+  }
+}
+
+type Event = { at: string; type: "blocked" | "failed" | "held" | "finished"; id: string; message: string; key: string };
+
+function readEvents(text: string): Event[] {
+  return text.split("\n").filter(Boolean).flatMap((line) => {
+    try { return [JSON.parse(line) as Event]; } catch { return []; } // A line cut off by a crash.
+  });
+}
+
+// Runs verify in its own process group, and takes the group down if the autopilot dies.
+const WATCHDOG = `bash -c "$1" & child=$!
+while kill -0 "$child" 2>/dev/null; do
+  kill -0 "$2" 2>/dev/null || kill -KILL 0
+  sleep 0.2
+done
+wait "$child"`;
+
+function killGroup(pid: number | undefined) {
+  if (!pid) return;
+  try { process.kill(-pid, "SIGKILL"); } catch {} // Already gone.
+}
+
+const isAlive = (pid: number) => {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
+
+const engineFlag = (engine: string) => (engine === "opencode" ? [] : [`--${engine}`]);
+
+function worktreeOf(branch: string): string | undefined {
+  const r = attempt(["git", "wt", "path", branch]);
+  return r.code === 0 ? r.out.trim() : undefined;
+}
+const branchExists = (branch: string) => attempt(["git", "show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).code === 0;
+
+class Autopilot {
+  private verifying = new Map<string, ChildProcess>();
+  private reported: Set<string>;
+  private events: string;
+  private timeout = Number(process.env.CREW_VERIFY_TIMEOUT) || 30 * 60;
+
+  constructor(private plan: Plan, private root: string, private dir: string) {
+    this.events = path.join(dir, "events.jsonl");
+    const text = fs.existsSync(this.events) ? fs.readFileSync(this.events, "utf8") : "";
+    this.reported = new Set(readEvents(text).map((e) => e.key));
+    // Keep an event cut off by a crash from swallowing the next one.
+    if (text && !text.endsWith("\n")) fs.appendFileSync(this.events, "\n");
+    for (const sub of ["dispatch", "verify"]) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+  }
+
+  private log(message: string) {
+    console.log(`${new Date().toISOString()} ${message}`);
+  }
+
+  emit(type: Event["type"], id: string, message: string, key: string) {
+    const full = `${type}:${id}:${key}`;
+    if (this.reported.has(full)) return;
+    const event: Event = { at: new Date().toISOString(), type, id, message, key: full };
+    fs.appendFileSync(this.events, `${JSON.stringify(event)}\n`);
+    this.reported.add(full);
+    this.log(`event ${type} ${id}: ${message}`);
+  }
+
+  private needsVerify(m: Milestone, crewmate: Crewmate, record: MilestoneRecord = {}) {
+    if (record.error || record.dispatch || record.retry) return false;
+    if (crewmate.state !== "done:0" || crewmate.ahead === "0" || !crewmate.tip) return false;
+    return !record.verify || record.commit !== crewmate.tip;
+  }
+
+  private startVerify(m: Milestone, commit: string) {
+    const worktree = worktreeOf(m.branch);
+    if (!worktree) {
+      updateMilestone(this.dir, m.id, (r) => { r.error = `cannot verify: no worktree for ${m.branch}`; });
+      return;
+    }
+    this.log(`verify ${m.id} at ${commit}`);
+    const output = fs.openSync(path.join(this.dir, "verify", `${m.id}.log`), "w");
+    const child = spawn("bash", ["-c", WATCHDOG, "crew-verify", m.verify, String(process.pid)], {
+      cwd: worktree, detached: true, stdio: ["ignore", output, output], env: { ...process.env, CREW_MANAGED: "1" },
+    });
+    fs.closeSync(output);
+    this.verifying.set(m.id, child);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; killGroup(child.pid); }, this.timeout * 1000);
+    const finish = (passed: boolean) => {
+      clearTimeout(timer);
+      killGroup(child.pid); // Nothing verify started may outlive it.
+      updateMilestone(this.dir, m.id, (r) => {
+        r.verify = passed ? "passed" : "failed";
+        r.commit = commit;
+        r.note = passed ? undefined : timedOut ? `timed out after ${this.timeout}s` : undefined;
+      });
+      this.verifying.delete(m.id);
+      this.log(`verify ${m.id} ${passed ? "passed" : "failed"}`);
+    };
+    child.on("error", (error) => { this.log(`verify ${m.id}: ${error.message}`); finish(false); });
+    child.on("exit", (code) => finish(code === 0 && !timedOut));
+  }
+
+  /** Merge every parent after the first into the milestone's worktree. False when it needs the user. */
+  private mergeParents(m: Milestone, worktree: string, refs: string[]): boolean {
+    const git = (...args: string[]) => attempt(["git", "-C", worktree, ...args]);
+    const inMerge = () => git("rev-parse", "-q", "--verify", "MERGE_HEAD").code === 0;
+    const hold = (reason: string, parent: string) => {
+      updateMilestone(this.dir, m.id, (r) => {
+        r.merging = false;
+        r.hold = `${reason}; in ${worktree} run 'git merge ${parent}', resolve and commit, then: crew run release ${this.plan.run} ${m.id}`;
+      });
+      return false;
+    };
+    const record = readRecord(path.join(this.dir, "state.json")).milestones[m.id] ?? {};
+    // A merge the autopilot was killed in is redone; one the user started is left alone.
+    if (inMerge()) {
+      if (!record.merging) return hold("a merge is still in progress", refs[1]);
+      command(["git", "-C", worktree, "merge", "--abort"]);
+    }
+    for (const parent of refs.slice(1)) {
+      if (git("merge-base", "--is-ancestor", parent, "HEAD").code === 0) continue;
+      updateMilestone(this.dir, m.id, (r) => { r.merging = true; });
+      const merged = git("merge", "--no-edit", parent);
+      if (merged.code === 0) continue;
+      const conflict = inMerge();
+      if (conflict) git("merge", "--abort");
+      const why = (merged.err || merged.out).trim().split("\n")[0];
+      return hold(conflict ? `merge conflict merging ${parent} into ${m.branch}` : `could not merge ${parent} into ${m.branch} (${why})`, parent);
+    }
+    updateMilestone(this.dir, m.id, (r) => { r.merging = false; r.merged = true; });
+    return true;
+  }
+
+  private async dispatch(m: Milestone, record: RunRecord, crewmate: Crewmate) {
+    const own = record.milestones[m.id] ?? {};
+    // Work on a branch the run did not create would silently build on the wrong commit.
+    if (!own.claimed && crewmate.state === "none" && branchExists(m.branch)) {
+      throw new Error(`branch ${m.branch} already exists; delete or rename it, then retry`);
+    }
+    updateMilestone(this.dir, m.id, (r) => { r.claimed = true; });
+
+    const refs = m.needs.map((id) => {
+      const parent = this.plan.milestones.find((x) => x.id === id)!;
+      // A cleaned up parent has no branch left, but its verified commit remains.
+      return branchExists(parent.branch) ? parent.branch : record.milestones[id]!.commit!;
+    });
+    let worktree = worktreeOf(m.branch);
+    if (refs.length > 1 && !own.merged) {
+      if (!worktree) {
+        command(["git", "wt", "new", m.branch, refs[0], "--no-setup"]);
+        worktree = worktreeOf(m.branch)!;
+      }
+      if (!this.mergeParents(m, worktree, refs)) return;
+    }
+
+    const token = crypto.randomUUID();
+    const task = own.retry?.note ? `${m.brief}\n\nNote from the captain: ${own.retry.note}` : m.brief;
+    const args = ["new", "-b", m.branch, "--profile", m.tier, ...engineFlag(m.engine), "--dispatch-id", token];
+    if (worktree) args.push("--resume", "--keep-base");
+    else args.push("--start", refs[0] ?? record.base!);
+    updateMilestone(this.dir, m.id, (r) => { r.dispatch = { token }; });
+    // A finished tmux crewmate keeps its shell open, and crew will not launch into a live session.
+    if (worktree) command([crewBin(), "stop", m.branch]);
+
+    this.log(`dispatch ${m.id}: crew ${args.join(" ")}`);
+    const logFile = path.join(this.dir, "dispatch", `${m.id}.log`);
+    const output = fs.openSync(logFile, "w");
+    // Detached and logging to a file, so killing the autopilot never leaves a half launched crewmate.
+    const child = spawn(
+      "bash",
+      ["-c", 'echo $$ > "$1"; shift; exec "$@"', "crew-dispatch", path.join(this.dir, "dispatch", `${token}.pid`), crewBin(), ...args, "--", task],
+      { detached: true, stdio: ["ignore", output, output], env: process.env },
+    );
+    fs.closeSync(output);
+    const code = await new Promise<number | null>((done, reject) => child.on("exit", done).on("error", reject));
+    fs.rmSync(path.join(this.dir, "dispatch", `${token}.pid`), { force: true });
+
+    const launched = readText(dispatchMarker(this.root, m.branch)) === token;
+    const lines = readText(logFile).split("\n");
+    updateMilestone(this.dir, m.id, (r) => {
+      delete r.dispatch;
+      delete r.retry;
+      if (!launched) r.error = `crew new failed (exit ${code}): ${lines.findLast((l) => l.startsWith("crew:")) ?? lines.at(-1)}`;
+    });
+  }
+
+  /** A dispatch left by a killed autopilot: wait for its `crew new`, or owe the launch again. */
+  private recoverDispatches() {
+    const { milestones } = readRecord(path.join(this.dir, "state.json"));
+    for (const m of this.plan.milestones) {
+      const token = milestones[m.id]?.dispatch?.token;
+      if (!token) continue;
+      const launched = () => readText(dispatchMarker(this.root, m.branch)) === token;
+      const pid = Number(readText(path.join(this.dir, "dispatch", `${token}.pid`)));
+      if (!launched() && pid && isAlive(pid)) continue;
+      updateMilestone(this.dir, m.id, (r) => {
+        delete r.dispatch;
+        if (launched()) delete r.retry;
+        else r.retry ??= { note: "" };
+      });
+    }
+  }
+
+  /** One pass. True once every milestone is done. */
+  async tick(): Promise<boolean> {
+    this.recoverDispatches();
+    let now = snapshot(this.plan, this.root);
+    for (const m of this.plan.milestones) {
+      if (!this.verifying.has(m.id) && this.needsVerify(m, now.crewmates[m.id], now.record.milestones[m.id])) {
+        this.startVerify(m, now.crewmates[m.id].tip);
+      }
+    }
+
+    let running = now.states.filter((s) => s.state === "running").length + this.verifying.size;
+    for (const m of this.plan.milestones) {
+      if (running >= this.plan.concurrency || fs.existsSync(path.join(this.dir, "stop"))) break;
+      if (now.states.find((s) => s.id === m.id)!.state !== "ready") continue;
+      try {
+        await this.dispatch(m, now.record, now.crewmates[m.id]);
+      } catch (error) {
+        updateMilestone(this.dir, m.id, (r) => {
+          delete r.dispatch;
+          delete r.retry;
+          r.error = (error as Error).message;
+        });
+      }
+      running++;
+    }
+
+    now = snapshot(this.plan, this.root);
+    let progressing = this.verifying.size > 0;
+    const seen: string[] = [];
+    for (const m of this.plan.milestones) {
+      const { state, detail } = now.states.find((s) => s.id === m.id)!;
+      const record = now.record.milestones[m.id] ?? {};
+      // A commit makes a new event only where it was judged: a failed verification.
+      const version = `${record.attempt ?? 0}${detail === "verification failed" ? `:${now.crewmates[m.id].tip}` : ""}`;
+      seen.push(`${m.id}=${state}:${version}`);
+      const verifyDue = this.verifying.has(m.id) || this.needsVerify(m, now.crewmates[m.id], record);
+      if (state === "running" || state === "ready" || verifyDue) {
+        progressing = true;
+        continue;
+      }
+      if (state !== "blocked" && state !== "failed" && state !== "held") continue;
+      let message = detail;
+      if (detail === "verification failed") {
+        message += `${record.note ? `, ${record.note}` : ""} (output: ${path.join(this.dir, "verify", `${m.id}.log`)})`;
+      }
+      this.emit(state, m.id, message, `${version}:${detail}`);
+    }
+    if (progressing) return false;
+
+    const open = now.states.filter((s) => s.state !== "done");
+    const message = open.length
+      ? `nothing can progress without you: ${open.map((s) => `${s.id} ${s.state}`).join(", ")}`
+      : `all ${now.states.length} milestone(s) done`;
+    this.emit("finished", "-", message, seen.join(","));
+    return !open.length;
+  }
+
+  killVerifications() {
+    for (const child of this.verifying.values()) killGroup(child.pid);
+  }
+}
+
+async function autopilot(run: string) {
+  const { root, dir, plan } = openRun(run);
+  // Waits briefly: `wait`, `stop` and `start` take the lock for an instant to see whether it is held.
+  const unlock = tryLock(path.join(dir, "autopilot.lock"), 2000);
+  if (!unlock) throw new Error(`autopilot for run '${run}' is already running`);
+  const stop = path.join(dir, "stop");
+  fs.rmSync(stop, { force: true });
+  writeAtomic(path.join(dir, "autopilot.pid"), `${process.pid}\n`);
+  const { backend } = readRecord(path.join(dir, "state.json"));
+  if (backend) process.env.CREW_BACKEND = backend;
+  process.chdir(mainWorktree());
+
+  const pilot = new Autopilot(plan, root, dir);
+  // Exiting drops the lock. An unfinished verification records nothing and runs again next time.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => { pilot.killVerifications(); process.exit(130); });
+  }
+  const interval = (Number(process.env.CREW_RUN_INTERVAL) || 5) * 1000;
+  console.log(`${new Date().toISOString()} autopilot for run '${run}' (pid ${process.pid})`);
+  let errors = 0;
+  while (!fs.existsSync(stop)) {
+    try {
+      if (await pilot.tick()) break;
+      errors = 0;
+    } catch (error) {
+      console.log(`${new Date().toISOString()} error: ${(error as Error).message}`);
+      if (++errors >= 5) {
+        const message = `autopilot stopped after repeated errors: ${(error as Error).message}`;
+        pilot.emit("failed", "-", message, `${Date.now()}`);
+        pilot.killVerifications();
+        throw new Error(message);
+      }
+    }
+    for (const until = Date.now() + interval; Date.now() < until && !fs.existsSync(stop); ) await Bun.sleep(Math.min(200, interval));
+  }
+  pilot.killVerifications();
+  fs.rmSync(stop, { force: true });
+  unlock();
+  process.exit(0);
+}
+
+const notRunningHint = (run: string, planFile: string) =>
+  autopilotRunning(path.dirname(planFile)) ? "" : `\nthe autopilot for run '${run}' is not running; start it with: crew run start ${planFile}`;
+
+function milestoneOf(run: string, id: string) {
+  const opened = openRun(run);
+  const milestone = opened.plan.milestones.find((m) => m.id === id);
+  if (!milestone) throw new Error(`run '${run}' has no milestone '${id}'`);
+  const { record, states } = snapshot(opened.plan, opened.root);
+  return { ...opened, milestone, record: record.milestones[id] ?? {}, current: states.find((s) => s.id === id)! };
+}
+
+function release(run: string, id: string) {
+  const { dir, planFile, milestone, record, current } = milestoneOf(run, id);
+  const merge = Boolean(record.hold);
+  const planned = milestone.hold && !record.released && (current.state === "waiting" || current.detail === "hold set by plan");
+  if (!merge && !planned) throw new Error(`nothing to release for '${id}' (it is ${current.state})`);
+  updateMilestone(dir, id, (r) => {
+    if (merge) delete r.hold;
+    else r.released = true;
+    r.attempt = (r.attempt ?? 0) + 1;
+  });
+  console.log(`released ${id}${notRunningHint(run, planFile)}`);
+}
+
+function retry(run: string, id: string, note: string) {
+  const { dir, planFile, current } = milestoneOf(run, id);
+  if (current.state !== "blocked" && current.state !== "failed") {
+    throw new Error(`only a blocked or failed milestone can be retried; '${id}' is ${current.state}`);
+  }
+  updateMilestone(dir, id, (r) => {
+    delete r.error;
+    r.retry = { note };
+    r.attempt = (r.attempt ?? 0) + 1;
+  });
+  console.log(`retry of ${id} requested${notRunningHint(run, planFile)}`);
+}
+
+async function stopRun(run: string) {
+  const { dir } = openRun(run);
+  if (!autopilotRunning(dir)) {
+    console.log(`autopilot for run '${run}' is not running`);
+    return;
+  }
+  // A request file rather than a signal, which could reach an unrelated process with a reused pid.
+  fs.writeFileSync(path.join(dir, "stop"), "");
+  for (let i = 0; autopilotRunning(dir); i++) {
+    if (i >= 600) throw new Error(`the autopilot did not stop; see ${path.join(dir, "autopilot.log")}`);
+    await Bun.sleep(100);
+  }
+  console.log(`stopped the autopilot for run '${run}'; crewmates keep running`);
+}
+
+function selectRuns(run: string | undefined): { run: string; dir: string }[] {
+  if (run) return [{ run, dir: openRun(run).dir }];
+  const runs = path.join(stateRoot(), ".runs");
+  const found = (fs.existsSync(runs) ? fs.readdirSync(runs) : [])
+    .map((name) => ({ run: name, dir: path.join(runs, name) }))
+    .filter(({ dir }) => fs.existsSync(path.join(dir, "plan.json")));
+  if (!found.length) throw new Error("no runs in this repository");
+  return found;
+}
+
+/** Print events past the read cursor and move it. Returns how many there were. */
+function printUnread(runs: { run: string; dir: string }[]): number {
+  let count = 0;
+  for (const { run, dir } of runs) {
+    const file = path.join(dir, "events.jsonl");
+    if (!fs.existsSync(file)) continue;
+    const cursor = path.join(dir, "events.read");
+    const bytes = fs.readFileSync(file);
+    const from = Number(readText(cursor)) || 0;
+    const to = bytes.lastIndexOf("\n") + 1; // Leave a half written line for next time.
+    if (to <= from) continue;
+    for (const e of readEvents(bytes.subarray(from, to).toString())) {
+      console.log(`${new Date(e.at).toTimeString().slice(0, 8)}  ${run}  ${e.type.padEnd(8)}  ${e.id}  ${e.message}`);
+      count++;
+    }
+    writeAtomic(cursor, `${to}\n`);
+  }
+  return count;
+}
+
+function events(run?: string) {
+  printUnread(selectRuns(run));
+}
+
+async function wait(run: string | undefined, seconds: number | undefined) {
+  const runs = selectRuns(run);
+  const deadline = seconds === undefined ? Infinity : Date.now() + seconds * 1000;
+  for (;;) {
+    // Checked before reading, so an event written just before the autopilot exited is still seen.
+    const running = runs.some(({ dir }) => autopilotRunning(dir));
+    if (printUnread(runs)) return;
+    if (!running) {
+      const names = runs.map((r) => `'${r.run}'`).join(", ");
+      throw new Error(`no unread events, and the autopilot is not running for ${names} (see crew run status; resume with: crew run start <plan.json>)`);
+    }
+    if (Date.now() >= deadline) {
+      console.error(`crew wait: no events within ${seconds}s`);
+      process.exit(124);
+    }
+    await Bun.sleep(300);
+  }
+}
+
+const USAGE = `usage: crew run check <plan.json>
+       crew run start <plan.json>
+       crew run status <plan.json>
+       crew run autopilot <run>
+       crew run release <run> <id>
+       crew run retry <run> <id> [note]
+       crew run stop <run>
+       crew events [run]
+       crew wait [run] [--timeout SECONDS]`;
+
+/** The call to make for these arguments, or nothing when they are wrong. */
+function parseCommand([sub, ...args]: string[]): (() => unknown) | undefined {
+  const [first, second] = args;
+  const one = { check, status, start, autopilot, stop: stopRun }[sub as "check"];
+  if (one) return args.length === 1 ? () => one(first) : undefined;
+  if (sub === "release") return args.length === 2 ? () => release(first, second) : undefined;
+  if (sub === "retry") return args.length >= 2 ? () => retry(first, second, args.slice(2).join(" ")) : undefined;
+  if (sub === "events") return args.length <= 1 ? () => events(first) : undefined;
+  if (sub === "wait") {
+    const at = args.indexOf("--timeout");
+    const seconds = at < 0 ? undefined : Number(args[at + 1]);
+    const rest = at < 0 ? args : args.toSpliced(at, 2);
+    if (rest.length > 1 || (seconds !== undefined && !(seconds >= 0))) return;
+    return () => wait(rest[0], seconds);
+  }
+}
+
 if (import.meta.main) {
-  const [sub, file, ...rest] = process.argv.slice(2);
-  const run = sub === "check" ? check : sub === "status" ? status : undefined;
-  if (!run || !file || rest.length) {
-    const help = !sub || ["help", "-h", "--help"].includes(sub);
-    (help ? console.log : console.error)("usage: crew run check <plan.json>\n       crew run status <plan.json>");
+  const argv = process.argv.slice(2);
+  const action = parseCommand(argv);
+  if (!action) {
+    const help = !argv.length || ["help", "-h", "--help"].includes(argv[0]);
+    (help ? console.log : console.error)(USAGE);
     process.exit(help ? 0 : 2);
   }
   try {
-    run(file);
+    await action();
   } catch (error) {
-    console.error(`crew run: ${(error as Error).message}`);
+    console.error(`crew ${["events", "wait"].includes(argv[0]) ? argv[0] : "run"}: ${(error as Error).message}`);
     process.exit(1);
   }
 }
