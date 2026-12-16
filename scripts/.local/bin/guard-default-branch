@@ -72,10 +72,12 @@ push_targets() {
 # Check every `git ... push ...` in a shell command line. Returns 1 and explains when one hits a protected branch.
 push_check() {
   local cmd="$1" dir="$2" segment target
-  local -a words
+  local -a words segments
   cmd="${cmd//&&/;}"; cmd="${cmd//||/;}"; cmd="${cmd//|/;}"; cmd="${cmd//$'\n'/;}"
-  local IFS=';'
-  for segment in $cmd; do
+  # Split without changing IFS for the rest of the function: bash 3.2 (macOS /bin/bash) would then
+  # join "${words[@]:n}" into one argument and let every push through.
+  IFS=';' read -r -a segments <<< "$cmd"
+  for segment in ${segments[@]+"${segments[@]}"}; do
     IFS=$' \t' read -r -a words <<< "$segment"
     [ "${#words[@]}" -gt 0 ] || continue
     if [ "${words[0]}" = cd ] && [ -n "${words[1]:-}" ]; then
