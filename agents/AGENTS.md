@@ -115,5 +115,5 @@ Postman CLI is installed on this device, and can be used for API Engineering wor
 - Your plan approval covers its bounded workers. A change of scope needs your approval again.
 - Gate: `gate check` records deterministic results for the commit. A reviewer's verdict is recorded with `gate review`. `gate ship` publishes only when that evidence still matches the commit, and only after you say so.
 - Bring the user decisions that require their authority. Resolve routine worker questions within the agreed scope.
-- Keep finished worker terminals open until the user is ready to close them.
+- A worker that writes its report and goes idle is closed automatically (screen and report are saved). Leave blocked or failed workers open until the user is ready to close them.
 - UI and design work: follow `design-workflow` (brief, direction, tokens, build, accessibility, visual QA, critique, handoff). Use Figma through `figma-workflow` when a link exists, reuse the repo's components and tokens, and look at screenshots before saying a UI is done.

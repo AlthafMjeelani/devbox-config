@@ -33,7 +33,7 @@ The output gives the mode, risk, tier and effort, and the reasons. Risk is judge
 6. **Verify.** Read the diff yourself and run the checks. A worker's summary is not proof.
 7. **Gate.** Run `gate check [--risk high]` on the integrated commit. For high risk, a visible reviewer's verdict goes in with `gate review <name> pass|fail`.
 8. **Ship.** `gate ship` publishes only if the evidence still matches the commit and the required checks passed. Run it only after the user says go.
-9. **Clean up.** `herdr-worker release --name <term>` frees the slot once the result is accepted. Keep terminals open until the user says to close them.
+9. **Clean up.** A worker that writes its report and goes idle closes itself: read `agent-runs/<run>/reports/<name>.md` (the launch output's `report`), with the screen beside it. It cannot take follow-ups, so give fixes to a new worker in the same worktree. A worker still open is blocked, failed or asking: read it, and leave it open until the user says to close it. `--keep-open` keeps a worker after it finishes; then `herdr-worker release --name <term>` frees its slot.
 
 ## Budgets
 Usage is read from a file you pass with `--usage-file` (or `DEVBOX_USAGE_FILE`), keyed by provider.

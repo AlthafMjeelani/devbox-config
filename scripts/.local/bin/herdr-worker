@@ -8,7 +8,11 @@
 //   herdr-worker start-run --run <id>                 claim a run (fails if it exists: no duplicate Captain)
 //   herdr-worker launch --run <id> --name <term> --role worker|reviewer|verifier \
 //       --engine claude|codex|agy|pi --tier fast|standard|deep --cwd <path> --brief <abs file> \
-//       [--effort low|medium|high] [--usage-file <json>] [--allow-default] [--dry-run]
+//       [--effort low|medium|high] [--usage-file <json>] [--allow-default] [--keep-open] [--dry-run]
+//   A worker that writes its report and goes idle is closed automatically: its screen and report are saved
+//   under <state>/agent-runs/<run>/reports/, the terminal is removed and the slot freed. A worker that is
+//   blocked, failed or asking something writes no report and stays open. --keep-open turns this off.
+//   (`herdr-worker watch` is the background half of this; the launcher starts it.)
 //   herdr-worker status --run <id>                    list the run's terminals in Herdr
 //   herdr-worker release --name <term>                free the worker slot after the captain accepts the result
 //   herdr-worker reconcile                            drop slots whose terminal is gone
@@ -151,7 +155,7 @@ export function engineArgv(engine: string, model: string, effort: string): strin
   }
 }
 
-export type LiveTerminal = { name: string; address: string; state?: string; turn?: number };
+export type LiveTerminal = { name: string; address: string; state?: string; status?: string; turn?: number };
 
 // Parse `hc ls --json`: { "terminals": [ { "address", "name"?, "state", "turn", ... } ] }.
 // A terminal is identified by its name when hc reports one, otherwise by its address.
@@ -160,10 +164,11 @@ export function parseLive(stdout: string): LiveTerminal[] {
   try { v = JSON.parse(stdout || "{}"); } catch { throw new LaunchError("could not parse hc ls output"); }
   const list = Array.isArray(v) ? v : (v as { terminals?: unknown[] })?.terminals ?? [];
   return list.flatMap((t) => {
-    const o = t as { name?: unknown; address?: unknown; state?: unknown; turn?: unknown };
+    const o = t as { name?: unknown; address?: unknown; state?: unknown; status?: unknown; turn?: unknown };
     const address = typeof o?.address === "string" ? o.address : "";
     const name = typeof o?.name === "string" ? o.name : address;
-    return name ? [{ name, address, state: typeof o.state === "string" ? o.state : undefined, turn: typeof o.turn === "number" ? o.turn : undefined }] : [];
+    return name ? [{ name, address, state: typeof o.state === "string" ? o.state : undefined, turn: typeof o.turn === "number" ? o.turn : undefined,
+      status: typeof o.status === "string" ? o.status : undefined }] : [];
   });
 }
 
@@ -198,8 +203,40 @@ export function deliverBrief(hc: Hc, name: string, text: string, pause: (ms: num
 export type LaunchOpts = {
   root: string; policy: Policy; runId: string; name: string; role: Role; engine: string; tier: string;
   cwd: string; brief: string; usage?: UsageRecord; now: Date; allowDefault: boolean; caller?: string;
-  dryRun: boolean; effort?: string; pause?: (ms: number) => void;
+  dryRun: boolean; effort?: string; pause?: (ms: number) => void; keepOpen?: boolean;
 };
+
+// Where a worker writes its report, and where it is kept after the terminal closes. The worker's copy sits
+// in its own folder because sandboxed agents cannot write outside it.
+export function reportPaths(root: string, runId: string, name: string, cwd: string) {
+  const saved = path.join(root, "agent-runs", runId, "reports");
+  return { written: path.join(cwd, `.worker-report-${name}.md`), saved: path.join(saved, `${name}.md`), screen: path.join(saved, `${name}.screen.txt`) };
+}
+
+export type Watched = { root: string; runId: string; name: string; cwd: string };
+
+// One look at a worker. Closes it only when the report exists and the agent itself says it is idle or done:
+// an idle agent without a report may be waiting on a question.
+export function closeIfDone(hc: Hc, w: Watched): "waiting" | "closed" | "gone" {
+  const listed = hc.run(["ls", "--json", "--label", `run=${w.runId}`]);
+  if (listed.code !== 0) return "waiting";
+  const entry = parseLive(listed.stdout).find((t) => t.name === w.name);
+  if (!entry) { releaseSlot(w.root, w.name); return "gone"; }
+  const files = reportPaths(w.root, w.runId, w.name, w.cwd);
+  let report = "";
+  try { report = fs.readFileSync(files.written, "utf8"); } catch {}
+  if (!report.trim() || !["idle", "done"].includes(entry.status ?? "")) return "waiting";
+  fs.mkdirSync(path.dirname(files.saved), { recursive: true });
+  const screen = hc.run(["read", w.name]);
+  if (screen.code !== 0) return "waiting"; // never close what could not be saved
+  fs.writeFileSync(files.screen, screen.stdout);
+  fs.writeFileSync(files.saved, report);
+  fs.rmSync(files.written, { force: true });
+  hc.run(["kill", w.name]);
+  hc.run(["rm", w.name]);
+  releaseSlot(w.root, w.name);
+  return "closed";
+}
 
 // Validate and plan a launch. Without a Herdr handle (dry run) nothing is started or recorded.
 export function planLaunch(o: LaunchOpts, hc: Hc | undefined) {
@@ -234,11 +271,16 @@ export function planLaunch(o: LaunchOpts, hc: Hc | undefined) {
     throw e;
   }
   const argv = engineArgv(o.engine, model, effort);
+  const reports = reportPaths(o.root, o.runId, o.name, o.cwd);
   const plan = {
     run: o.runId, name: o.name, role: o.role, engine: o.engine, tier: o.tier, model: model || "(engine default)", effort,
     cwd: o.cwd, budget: b.reason, argv,
     hc: ["hc", "run", "--bg", "--name", o.name, "--cwd", o.cwd, "--label", `run=${o.runId}`, "--label", `role=${o.role}`, "--", ...argv],
-    brief_message: `Read the assigned brief at ${o.brief} and follow it. Report back when done.`,
+    brief_message: `Read the assigned brief at ${o.brief} and follow it. Report back when done.` + (o.keepOpen ? "" :
+      ` When the work is finished and committed, write a short report to ${reports.written} (do not commit that file);` +
+      ` this terminal then closes. If you are blocked, have failed or need an answer, do not write it.`),
+    keep_open: o.keepOpen === true,
+    report: o.keepOpen ? undefined : reports.saved,
   };
   if (o.dryRun || !hc) return { plan, slot: undefined as number | undefined, address: undefined as string | undefined };
 
@@ -248,6 +290,8 @@ export function planLaunch(o: LaunchOpts, hc: Hc | undefined) {
     releaseSlot(o.root, o.name);
     throw new LaunchError(msg);
   };
+  // A report left by an earlier worker of the same name would close this one at once.
+  if (!o.keepOpen) for (const f of [reports.written, reports.saved, reports.screen]) fs.rmSync(f, { force: true });
   const started = hc.run(plan.hc.slice(1));
   if (started.code !== 0) fail(`hc run failed: ${started.stderr || started.stdout}`);
   // Registration: the agent must be listed under this run before we send anything to it.
@@ -281,7 +325,7 @@ function flags(argv: string[]): Record<string, string | boolean> {
     const a = argv[i];
     if (!a.startsWith("--")) throw new LaunchError(`unexpected argument: ${a}`);
     const key = a.slice(2);
-    if (["dry-run", "allow-default"].includes(key)) out[key] = true;
+    if (["dry-run", "allow-default", "keep-open"].includes(key)) out[key] = true;
     else { out[key] = argv[++i] ?? ""; }
   }
   return out;
@@ -307,9 +351,20 @@ async function main() {
       root, policy, runId: need("run"), name: need("name"), role: need("role") as Role, engine: need("engine"),
       tier: need("tier"), cwd: path.resolve(need("cwd")), brief: path.resolve(need("brief")), usage, now: new Date(),
       allowDefault: f["allow-default"] === true, caller: process.env.HC_TERMINAL_ID, dryRun,
-      effort: typeof f.effort === "string" ? f.effort : undefined,
+      effort: typeof f.effort === "string" ? f.effort : undefined, keepOpen: f["keep-open"] === true,
     }, dryRun ? undefined : realHc);
+    if (!dryRun && !plan.keep_open) {
+      // Its own process group, so it outlives the command that launched the worker.
+      Bun.spawn([process.execPath, import.meta.path, "watch", "--run", plan.run, "--name", plan.name, "--cwd", plan.cwd],
+        { stdio: ["ignore", "ignore", "ignore"], detached: true }).unref();
+    }
     console.log(JSON.stringify(plan, null, 2));
+    return;
+  }
+  if (cmd === "watch") {
+    const w = { root, runId: need("run"), name: need("name"), cwd: need("cwd") };
+    const until = Date.now() + 12 * 3_600_000;
+    while (Date.now() < until && closeIfDone(realHc, w) === "waiting") await Bun.sleep(3000);
     return;
   }
   if (cmd === "status") {
@@ -328,7 +383,7 @@ async function main() {
     console.log(withLock(root, () => reconcileSlots(root, live)).join("\n") || "no stale slots");
     return;
   }
-  console.error("usage: herdr-worker start-run|launch|status|release|reconcile (see the header)");
+  console.error("usage: herdr-worker start-run|launch|status|release|reconcile|watch (see the header)");
   process.exit(2);
 }
 
