@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Run Pi (https://pi.dev) with a Node.js new enough for it (>= 22.19), whatever the shell's default node is.
+# The shell's PATH is left alone, so commands Pi runs still use each project's own node.
+set -euo pipefail
+
+self="${BASH_SOURCE[0]}"
+
+for bin in $(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin 2>/dev/null | sort -Vr); do
+  [ -x "$bin/pi" ] && [ -x "$bin/node" ] || continue
+  # Package commands call npm, which must belong to the same Node as Pi.
+  case "${1:-}" in update|install|remove) export PATH="$bin:$PATH" ;; esac
+  exec "$bin/node" "$bin/pi" "$@"
+done
+
+# No nvm copy: use the next `pi` on PATH (system or Homebrew Node).
+while IFS= read -r candidate; do
+  [ "$candidate" -ef "$self" ] || exec "$candidate" "$@"
+done < <(type -aP pi)
+
+echo "pi: not installed. Run ./setup.sh in devbox-config, or: npm install -g --ignore-scripts @earendil-works/pi-coding-agent (Node >= 22.19)" >&2
+exit 127
