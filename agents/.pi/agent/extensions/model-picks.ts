@@ -91,7 +91,8 @@ export default function (pi: ExtensionAPI) {
         try {
           const lines = apply(picks, models.map((m) => m.provider));
           savePicks(picks);
-          ctx.ui.notify(["Model picks saved", ...lines].join("\n"), "info");
+          // Pi reads its model list only at startup, and an extension cannot refresh it.
+          ctx.ui.notify(["Model picks saved", ...lines, "Restart pi to update Ctrl+L and Ctrl+P: /quit, then pi"].join("\n"), "info");
         } catch (e) { return ctx.ui.notify((e as Error).message, "error"); }
       }
       // After saving, so the switch sees the new picks.
