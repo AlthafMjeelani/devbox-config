@@ -28,8 +28,9 @@ describe("check-branch", () => {
   });
 });
 
-describe("claude-push-hook", () => {
-  const push = (dir: string, command: string) => sh(`${guard} claude-push-hook`, dir, {}, JSON.stringify({ cwd: dir, tool_input: { command } }));
+// Run under the default bash and under /bin/bash: macOS still ships 3.2 there, which splits arrays differently.
+describe.each(["bash", "/bin/bash"])("claude-push-hook (%s)", (bash) => {
+  const push = (dir: string, command: string) => sh(`${bash} ${guard} claude-push-hook`, dir, {}, JSON.stringify({ cwd: dir, tool_input: { command } }));
   test("allows feature branch pushes", () => {
     const dir = newRepo("feat/x");
     for (const c of [ "git push", "git push --force-with-lease origin feat/x", "git push origin --delete feat/x", "git status", "echo push"]) {
