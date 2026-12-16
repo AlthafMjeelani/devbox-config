@@ -1,6 +1,6 @@
 ---
 name: incident-response-runbooks
-description: Run and write incident response: triage, mitigation, comms, postmortems and runbooks. Use during an outage or when creating on-call documentation.
+description: "Run and write incident response: triage, mitigation, comms, postmortems and runbooks. Use during an outage or when creating on-call documentation."
 ---
 
 # Incident response and runbooks

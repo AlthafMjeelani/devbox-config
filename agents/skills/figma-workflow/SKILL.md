@@ -1,6 +1,6 @@
 ---
 name: figma-workflow
-description: Work with Figma through the official Figma MCP: implement a Figma design as code, push UI into Figma, build design systems and Code Connect, read variables and tokens. Use whenever a figma.com URL appears or the user mentions Figma.
+description: "Work with Figma through the official Figma MCP: implement a Figma design as code, push UI into Figma, build design systems and Code Connect, read variables and tokens. Use whenever a figma.com URL appears or the user mentions Figma."
 ---
 
 # Figma workflow (official Figma MCP)
