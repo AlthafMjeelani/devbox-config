@@ -308,3 +308,49 @@ describe("herdr-worker adapter", () => {
     expect(worker.parseLive("{}")).toEqual([]);
   });
 });
+
+describe("worker auto-close", () => {
+  // A fake hc listing one terminal with the given agent status, recording every call.
+  const hcWith = (status: string | undefined, listed = true, readCode = 0) => {
+    const calls: string[] = [];
+    return { calls, run(args: string[]) {
+      calls.push(args[0]);
+      if (args[0] === "ls") return { code: 0, stderr: "", stdout: JSON.stringify({ terminals: listed ? [{ name: "w1", address: "t1", status }] : [] }) };
+      return { code: args[0] === "read" ? readCode : 0, stdout: "screen text", stderr: "" };
+    } };
+  };
+  const setup = (report?: string) => {
+    const w = { root: path.join(tmp, "auto"), runId: "run-a", name: "w1", cwd: tmp };
+    const files = worker.reportPaths(w.root, w.runId, w.name, w.cwd);
+    fs.rmSync(files.written, { force: true });
+    if (report !== undefined) fs.writeFileSync(files.written, report);
+    return { w, files };
+  };
+
+  test("an idle worker without a report, or a busy one with it, stays open", () => {
+    for (const [report, status] of [[undefined, "idle"], ["", "idle"], ["done", "working"], ["done", "blocked"], ["done", undefined]] as const) {
+      const { w } = setup(report);
+      const hc = hcWith(status);
+      expect(worker.closeIfDone(hc, w)).toBe("waiting");
+      expect(hc.calls).toEqual(["ls"]);
+    }
+  });
+
+  test("a reported, idle worker is saved, removed and its report moved out of the worktree", () => {
+    const { w, files } = setup("all done");
+    const hc = hcWith("idle");
+    expect(worker.closeIfDone(hc, w)).toBe("closed");
+    expect(hc.calls).toEqual(["ls", "read", "kill", "rm"]);
+    expect(fs.readFileSync(files.saved, "utf8")).toBe("all done");
+    expect(fs.readFileSync(files.screen, "utf8")).toBe("screen text");
+    expect(fs.existsSync(files.written)).toBe(false);
+  });
+
+  test("nothing is closed when the screen cannot be saved, and a vanished terminal ends the watch", () => {
+    const { w } = setup("done");
+    const hc = hcWith("idle", true, 1);
+    expect(worker.closeIfDone(hc, w)).toBe("waiting");
+    expect(hc.calls).toEqual(["ls", "read"]);
+    expect(worker.closeIfDone(hcWith("idle", false), w)).toBe("gone");
+  });
+});
