@@ -13,6 +13,7 @@
 //   under <state>/agent-runs/<run>/reports/, the terminal is removed and the slot freed. A worker that is
 //   blocked, failed or asking something writes no report and stays open. --keep-open turns this off.
 //   (`herdr-worker watch` is the background half of this; the launcher starts it.)
+//   In the Herdr app each worker gets a tab named after it, in the caller's space, without taking focus.
 //   herdr-worker status --run <id>                    list the run's terminals in Herdr
 //   herdr-worker release --name <term>                free the worker slot after the captain accepts the result
 //   herdr-worker reconcile                            drop slots whose terminal is gone
@@ -172,8 +173,8 @@ export function parseLive(stdout: string): LiveTerminal[] {
   });
 }
 
-const turnOf = (hc: Hc, name: string): number | undefined =>
-  parseLive(hc.run(["ls", "--json"]).stdout).find((t) => t.name === name)?.turn;
+const entryOf = (hc: Hc, name: string): LiveTerminal | undefined =>
+  parseLive(hc.run(["ls", "--json"]).stdout).find((t) => t.name === name);
 
 // Wait for the agent's screen to stop changing (its prompt is up), then send the brief and confirm
 // the turn advanced. If the text landed in the input box without submitting, press Enter once.
@@ -187,12 +188,14 @@ export function deliverBrief(hc: Hc, name: string, text: string, pause: (ms: num
     if (!ready) pause(1000);
   }
   if (!ready) throw new LaunchError(`agent '${name}' never showed a settled prompt`);
-  const before = turnOf(hc, name) ?? 0;
+  const before = entryOf(hc, name)?.turn ?? 0;
   const sent = hc.run(["send", name, text]);
   if (sent.code !== 0) throw new LaunchError(`could not send the brief to '${name}': ${sent.stderr || sent.stdout}`);
   for (let attempt = 0; attempt < 2; attempt++) {
     for (let i = 0; i < CONFIRM_POLLS; i++) {
-      if ((turnOf(hc, name) ?? before) > before) return;
+      // A terminal shown in an app tab can stay at its old turn count while the agent is already working.
+      const now = entryOf(hc, name);
+      if ((now?.turn ?? before) > before || now?.status === "working" || now?.status === "blocked") return;
       pause(1000);
     }
     if (attempt === 0) hc.run(["keys", name, "enter"]);
@@ -203,8 +206,20 @@ export function deliverBrief(hc: Hc, name: string, text: string, pause: (ms: num
 export type LaunchOpts = {
   root: string; policy: Policy; runId: string; name: string; role: Role; engine: string; tier: string;
   cwd: string; brief: string; usage?: UsageRecord; now: Date; allowDefault: boolean; caller?: string;
-  dryRun: boolean; effort?: string; pause?: (ms: number) => void; keepOpen?: boolean;
+  dryRun: boolean; effort?: string; pause?: (ms: number) => void; keepOpen?: boolean; space?: string;
 };
+
+type AppSpace = { id: string; tabs: { id: string; terminals: { terminal: string }[] }[] };
+
+// Find the space and tab showing a terminal, from `herdr-app ls`. Undefined outside the app.
+export function locate(stdout: string, terminal: string | undefined): { space: string; tab: string } | undefined {
+  if (!terminal) return undefined;
+  let spaces: AppSpace[];
+  try { spaces = (JSON.parse(stdout) as { spaces: AppSpace[] }).spaces ?? []; } catch { return undefined; }
+  for (const s of spaces) for (const t of s.tabs ?? [])
+    if (t.terminals?.some((x) => x.terminal === terminal)) return { space: s.id, tab: t.id };
+  return undefined;
+}
 
 // Where a worker writes its report, and where it is kept after the terminal closes. The worker's copy sits
 // in its own folder because sandboxed agents cannot write outside it.
@@ -275,7 +290,8 @@ export function planLaunch(o: LaunchOpts, hc: Hc | undefined) {
   const plan = {
     run: o.runId, name: o.name, role: o.role, engine: o.engine, tier: o.tier, model: model || "(engine default)", effort,
     cwd: o.cwd, budget: b.reason, argv,
-    hc: ["hc", "run", "--bg", "--name", o.name, "--cwd", o.cwd, "--label", `run=${o.runId}`, "--label", `role=${o.role}`, "--", ...argv],
+    hc: ["hc", "run", "--bg", "--name", o.name, "--cwd", o.cwd, "--label", `run=${o.runId}`, "--label", `role=${o.role}`,
+      ...(o.space ? ["--label", `herdr.space=${o.space}`] : []), "--", ...argv],
     brief_message: `Read the assigned brief at ${o.brief} and follow it. Report back when done.` + (o.keepOpen ? "" :
       ` When the work is finished and committed, write a short report to ${reports.written} (do not commit that file);` +
       ` this terminal then closes. If you are blocked, have failed or need an answer, do not write it.`),
@@ -319,6 +335,13 @@ const realHc: Hc = {
   },
 };
 
+// The app is optional: without it, or with no window open, workers just run unseen.
+function app(args: string[]): string {
+  if (!Bun.which("herdr-app")) return "";
+  const r = Bun.spawnSync(["herdr-app", ...args], { stdout: "pipe", stderr: "pipe", timeout: 5000 });
+  return r.exitCode === 0 ? r.stdout.toString() : "";
+}
+
 function flags(argv: string[]): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
   for (let i = 0; i < argv.length; i++) {
@@ -347,17 +370,20 @@ async function main() {
       usage = u?.[engine] ? { provider: engine, ...u[engine] } : undefined;
     }
     const dryRun = f["dry-run"] === true;
-    const { plan } = planLaunch({
+    const here = dryRun ? undefined : locate(app(["ls"]), process.env.HC_TERMINAL_ID);
+    const { plan, address } = planLaunch({
       root, policy, runId: need("run"), name: need("name"), role: need("role") as Role, engine: need("engine"),
       tier: need("tier"), cwd: path.resolve(need("cwd")), brief: path.resolve(need("brief")), usage, now: new Date(),
       allowDefault: f["allow-default"] === true, caller: process.env.HC_TERMINAL_ID, dryRun,
-      effort: typeof f.effort === "string" ? f.effort : undefined, keepOpen: f["keep-open"] === true,
+      effort: typeof f.effort === "string" ? f.effort : undefined, keepOpen: f["keep-open"] === true, space: here?.space,
     }, dryRun ? undefined : realHc);
     if (!dryRun && !plan.keep_open) {
       // Its own process group, so it outlives the command that launched the worker.
       Bun.spawn([process.execPath, import.meta.path, "watch", "--run", plan.run, "--name", plan.name, "--cwd", plan.cwd],
         { stdio: ["ignore", "ignore", "ignore"], detached: true }).unref();
     }
+    const tab = here && locate(app(["ls"]), address)?.tab;
+    if (tab) app(["do", "tab.rename", "--id", tab, "--name", plan.name]);
     console.log(JSON.stringify(plan, null, 2));
     return;
   }
