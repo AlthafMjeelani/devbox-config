@@ -5,7 +5,7 @@ set -euo pipefail
 
 self="${BASH_SOURCE[0]}"
 
-for bin in $(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin 2>/dev/null | sort -Vr); do
+for bin in $(printf '%s\n' "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin | sort -Vr); do
   [ -x "$bin/pi" ] && [ -x "$bin/node" ] || continue
   # Package commands call npm, which must belong to the same Node as Pi.
   case "${1:-}" in update|install|remove) export PATH="$bin:$PATH" ;; esac
