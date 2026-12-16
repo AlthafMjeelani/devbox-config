@@ -19,9 +19,9 @@
       "deep": { "model": "" }
     },
     "pi": {
-      "fast": { "model": "haiku", "effort": "low" },
-      "standard": { "model": "sonnet", "effort": "low" },
-      "deep": { "model": "opus", "effort": "low" }
+      "fast": { "model": "", "effort": "low" },
+      "standard": { "model": "", "effort": "low" },
+      "deep": { "model": "", "effort": "low" }
     },
     "kimi": {
       "fast": { "model": "" },

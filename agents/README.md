@@ -33,6 +33,7 @@ Pi (https://pi.dev) reads the shared skills from `~/.agents/skills`, so it needs
 Sign in once with `/login` inside Pi.
 Pi has no permission prompts or sandbox: it runs shell commands and file edits without asking.
 Its `settings.json` and `auth.json` stay machine-local and untracked.
+`herdr-worker launch --engine pi` runs Pi as a visible worker (see the `agent-orchestration` skill).
 
 ## Shared Skills
 

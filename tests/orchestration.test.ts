@@ -22,9 +22,9 @@ afterEach(() => {
 });
 
 describe("orchestration policy", () => {
-  test("the shipped policy is valid and allows claude, codex and agy", () => {
+  test("the shipped policy is valid and allows claude, codex, agy and pi", () => {
     expect(validatePolicy(policy)).toEqual([]);
-    expect(policy.allowed_providers).toEqual(["codex", "claude", "agy"]);
+    expect(policy.allowed_providers).toEqual(["codex", "claude", "agy", "pi"]);
   });
 
   test("unknown keys and unsafe switches are rejected", () => {
@@ -153,6 +153,11 @@ describe("herdr-worker adapter", () => {
     root: path.join(tmp, "state"), policy, runId: "run-a", name: "rev-1", role: "reviewer", engine: "claude", tier: "fast",
     cwd: tmp, brief: brief(), usage: undefined, now: new Date("2026-12-04T12:00:00Z"), allowDefault: false,
     caller: undefined, pause: () => {}, dryRun: true, ...over,
+  });
+
+  test("pi workers never stop at a trust prompt and omit an unset model", () => {
+    expect(worker.engineArgv("pi", "p/m", "high")).toEqual(["pi", "--no-approve", "--model", "p/m", "--thinking", "high"]);
+    expect(worker.engineArgv("pi", "", "low")).toEqual(["pi", "--no-approve", "--thinking", "low"]);
   });
 
   // Fake hc. A started terminal is listed (unless listed=false). `read` returns a settled screen.

@@ -7,7 +7,7 @@
 //
 //   herdr-worker start-run --run <id>                 claim a run (fails if it exists: no duplicate Captain)
 //   herdr-worker launch --run <id> --name <term> --role worker|reviewer|verifier \
-//       --engine claude|codex|agy --tier fast|standard|deep --cwd <path> --brief <abs file> \
+//       --engine claude|codex|agy|pi --tier fast|standard|deep --cwd <path> --brief <abs file> \
 //       [--effort low|medium|high] [--usage-file <json>] [--allow-default] [--dry-run]
 //   herdr-worker status --run <id>                    list the run's terminals in Herdr
 //   herdr-worker release --name <term>                free the worker slot after the captain accepts the result
@@ -27,7 +27,7 @@ import { strictLookup, ModelError } from "./agent-model";
 export type Hc = { run(args: string[]): { code: number; stdout: string; stderr: string } };
 
 const ROLES: Role[] = ["worker", "reviewer", "verifier"];
-const ENGINES = ["claude", "codex", "agy"];
+const ENGINES = ["claude", "codex", "agy", "pi"];
 const EFFORTS = ["low", "medium", "high"];
 const RUN_ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const TERM_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -145,6 +145,8 @@ export function engineArgv(engine: string, model: string, effort: string): strin
     case "claude": return ["claude", ...(model ? ["--model", model] : []), "--effort", effort];
     case "codex": return ["codex", ...(model ? ["-m", model] : []), "-c", `model_reasoning_effort=${effort}`];
     case "agy": return ["agy", ...(model ? ["--model", model] : []), "--effort", effort];
+    // --no-approve: ignore the folder's own .pi/ and .agents/ resources, so no trust prompt can swallow the brief.
+    case "pi": return ["pi", "--no-approve", ...(model ? ["--model", model] : []), "--thinking", effort];
     default: throw new LaunchError(`unsupported engine '${engine}'`);
   }
 }

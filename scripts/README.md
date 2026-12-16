@@ -263,7 +263,7 @@ agentic-init [dir] --check     # list missing files and leftover TODO markers
 ## agent-route - model and effort per task
 
 ```sh
-agent-route "debug race condition in auth refresh" --files 6   # tier, effort, launch command for claude, codex and agy
+agent-route "debug race condition in auth refresh" --files 6   # tier, effort, launch command for claude, codex, agy and pi
 agent-route --engine claude "fix typo"                         # one engine only
 agent-route --tier "fix typo"                                  # just the tier (used by crew --profile auto)
 agent-route --effort "fix typo"                                # just the effort (used by crew --profile auto)

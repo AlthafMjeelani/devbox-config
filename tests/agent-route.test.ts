@@ -34,11 +34,11 @@ test("cli --effort prints only the effort", () => {
   expect(Bun.spawnSync(["bun", bin, "--effort", "add a settings page with a toggle"]).stdout.toString().trim()).toBe("low");
   expect(Bun.spawnSync(["bun", bin, "--effort", "fix typo"]).stdout.toString().trim()).toBe("low");
 });
-test("default output lists only claude, codex and agy", () => {
+test("default output lists only claude, codex, agy and pi", () => {
   const bin = path.resolve(import.meta.dir, "../scripts/.local/bin/agent-route");
   const lines = Bun.spawnSync(["bun", bin, "fix typo"]).stdout.toString().trim().split("\n");
   const engines = lines.slice(1).map((l) => l.trim().split(/\s+/)[0]);
-  expect(engines).toEqual(["claude", "codex", "agy"]);
+  expect(engines).toEqual(["claude", "codex", "agy", "pi"]);
 });
 test("cli --tier", () => {
   const bin = path.resolve(import.meta.dir, "../scripts/.local/bin/agent-route");

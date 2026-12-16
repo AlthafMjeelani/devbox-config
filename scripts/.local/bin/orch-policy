@@ -34,7 +34,7 @@ export type Policy = {
 };
 
 export const DEFAULT_POLICY_PATH = path.resolve(import.meta.dir, "../../../agents/orchestration-policy.json");
-const PROVIDERS = ["codex", "claude", "agy"];
+const PROVIDERS = ["codex", "claude", "agy", "pi"];
 const PROVIDER_MODES = ["inherit", "codex", "claude", "mixed", "auto"];
 const MODES = ["auto", "solo", "assisted", "multi"];
 const KNOWN_KEYS = [
