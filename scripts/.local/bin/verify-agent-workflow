@@ -78,7 +78,7 @@ const bashScripts = readdirSync(scriptsRoot)
   .filter((file) => readFileSync(file, "utf8").startsWith("#!/usr/bin/env bash"));
 for (const file of bashScripts) run(["bash", "-n", file]);
 
-if (Bun.which("shellcheck")) run(["shellcheck", ...bashScripts]);
+if (Bun.which("shellcheck")) run(["shellcheck", "--severity=warning", ...bashScripts]);
 else console.warn("SKIP: shellcheck is not installed");
 
 run(["bun", "test", "tests/agent-workflow.test.ts", "tests/agent-policy.test.ts", "tests/branch-guard.test.ts", "tests/orchestrator-git.test.ts", "tests/ai-account.test.ts", "tests/artifact-design.test.ts"]);

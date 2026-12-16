@@ -240,6 +240,7 @@ $diff
 EOF
 }
 
+# shellcheck disable=SC2046  # mflag prints a flag and its value as two words, or nothing
 gate_review_opencode() {
 	# Pure mode prevents optional skills from producing permission prompts in headless runs.
 	# Review overrides build's model: classifying auto_fix vs ask_user is judgment, not mechanical
@@ -247,6 +248,7 @@ gate_review_opencode() {
 	opencode run "$(gate_review_prompt)" --agent reviewer $(mflag opencode standard) --pure
 }
 
+# shellcheck disable=SC2046  # mflag prints a flag and its value as two words, or nothing
 gate_review_kimi() {
 	# The deep tier handles the judgment-heavy review. stream-json keeps thinking and progress off
 	# stdout; select the final Assistant message so the gate receives only its JSON payload.
@@ -254,6 +256,7 @@ gate_review_kimi() {
 		| jq -sr '[.[] | select(.role == "assistant" and (.content | type == "string")) | .content] | last // ""'
 }
 
+# shellcheck disable=SC2046  # mflag prints a flag and its value as two words, or nothing
 gate_review_amp() {
 	[ -r "$AMP_GATE_SETTINGS" ] || { warn "Amp safety settings not found: $AMP_GATE_SETTINGS"; return 1; }
 	require_amp_guard || return 1
@@ -261,6 +264,7 @@ gate_review_amp() {
 		--plugin-ready-timeout 10 -x "$(gate_review_prompt)"
 }
 
+# shellcheck disable=SC2046  # mflag prints a flag and its value as two words, or nothing
 gate_fix_kimi() {
 	# The standard tier is the reliable coding model for bounded mechanical fixes. Kimi print
 	# mode uses auto permissions, so reinforce the gate's local-only safety boundary.
@@ -270,6 +274,7 @@ Work only in the current disposable worktree. Do not push, open or modify pull r
 use sudo, rewrite Git history, delete the worktree, or perform outward-facing actions."
 }
 
+# shellcheck disable=SC2046  # mflag prints a flag and its value as two words, or nothing
 gate_fix_amp() {
 	[ -r "$AMP_GATE_SETTINGS" ] || { warn "Amp safety settings not found: $AMP_GATE_SETTINGS"; return 1; }
 	require_amp_guard || return 1
@@ -280,6 +285,7 @@ Work only in the current disposable worktree. Do not push, open or modify pull r
 use sudo, rewrite Git history, delete the worktree, or perform outward-facing actions."
 }
 
+# shellcheck disable=SC2046  # mflag prints a flag and its value as two words, or nothing
 gate_review_commandcode() {
 	# The deep tier handles the judgment-heavy review. -p print mode is
 	# read-only, so no is needed here; plain-text output is fine - run_review strips
@@ -287,6 +293,7 @@ gate_review_commandcode() {
 	commandcode -p "$(gate_review_prompt)" $(mflag commandcode deep) --skip-onboarding -t 2>/dev/null
 }
 
+# shellcheck disable=SC2046  # mflag prints a flag and its value as two words, or nothing
 gate_fix_commandcode() {
 	require_commandcode_guard || return 1
 	CREW_MANAGED=1 commandcode -p "$GATE_PROMPT
@@ -296,12 +303,14 @@ use sudo, rewrite Git history, delete the worktree, or perform outward-facing ac
 		$(mflag commandcode standard) --skip-onboarding -t
 }
 
+# shellcheck disable=SC2046  # mflag prints a flag and its value as two words, or nothing
 gate_review_antigravity() {
 	local bin="agy"
 	command -v agy >/dev/null 2>&1 || bin="antigravity"
 	"$bin" -p "$(gate_review_prompt)" $(mflag antigravity deep) 2>/dev/null
 }
 
+# shellcheck disable=SC2046  # mflag prints a flag and its value as two words, or nothing
 gate_fix_antigravity() {
 	local bin="agy"
 	command -v agy >/dev/null 2>&1 || bin="antigravity"
