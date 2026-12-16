@@ -1,6 +1,6 @@
 ---
 name: vercel-workflow
-description: Deploy and operate projects on Vercel through the Vercel MCP: deployments, build and runtime logs, env vars, domains, rollbacks, previews. Use for any Vercel deploy, production error, env or domain task.
+description: "Deploy and operate projects on Vercel through the Vercel MCP: deployments, build and runtime logs, env vars, domains, rollbacks, previews. Use for any Vercel deploy, production error, env or domain task."
 ---
 
 # Vercel workflow (Vercel MCP)

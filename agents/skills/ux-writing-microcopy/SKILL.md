@@ -1,6 +1,6 @@
 ---
 name: ux-writing-microcopy
-description: Write clear interface text: buttons, labels, errors, empty states, onboarding and confirmations. Use when copy in a UI is vague, inconsistent or unhelpful.
+description: "Write clear interface text: buttons, labels, errors, empty states, onboarding and confirmations. Use when copy in a UI is vague, inconsistent or unhelpful."
 ---
 
 # UX writing and microcopy

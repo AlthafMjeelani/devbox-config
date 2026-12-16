@@ -1,6 +1,6 @@
 ---
 name: design-handoff-spec
-description: Write a developer handoff spec for a screen or component: layout, tokens, props, states, breakpoints, interactions, motion, accessibility, edge cases. Use when design must be built later by a person or another agent.
+description: "Write a developer handoff spec for a screen or component: layout, tokens, props, states, breakpoints, interactions, motion, accessibility, edge cases. Use when design must be built later by a person or another agent."
 ---
 
 # Design handoff spec

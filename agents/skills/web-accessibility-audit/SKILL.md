@@ -1,6 +1,6 @@
 ---
 name: web-accessibility-audit
-description: Audit and fix web UI against WCAG 2.2 AA: contrast, keyboard, focus, labels, semantics, motion, touch targets. Use before shipping any UI and when reviewing design or code for accessibility.
+description: "Audit and fix web UI against WCAG 2.2 AA: contrast, keyboard, focus, labels, semantics, motion, touch targets. Use before shipping any UI and when reviewing design or code for accessibility."
 ---
 
 # Web accessibility audit (WCAG 2.2 AA)

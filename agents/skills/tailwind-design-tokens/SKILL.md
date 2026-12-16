@@ -1,6 +1,6 @@
 ---
 name: tailwind-design-tokens
-description: Set up and use a design-token system with Tailwind (v4 CSS variables or v3 config): color, type, spacing, radius, shadow, motion, light and dark. Use when starting a design system or when UI uses hardcoded values.
+description: "Set up and use a design-token system with Tailwind (v4 CSS variables or v3 config): color, type, spacing, radius, shadow, motion, light and dark. Use when starting a design system or when UI uses hardcoded values."
 ---
 
 # Tailwind design tokens
