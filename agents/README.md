@@ -24,8 +24,15 @@ agents/AGENTS.md                       <- the real file
   ~/.kimi-code/AGENTS.md -> ~/AGENTS.md (Kimi Code)
   ~/.commandcode/AGENTS.md -> ~/AGENTS.md (CommandCode)
   ~/.gemini/antigravity-cli/AGENTS.md -> ~/AGENTS.md (Google Antigravity)
+  ~/.pi/agent/AGENTS.md -> ~/AGENTS.md (Pi)
   Amp reads ~/AGENTS.md directly
 ```
+
+Pi (https://pi.dev) reads the shared skills from `~/.agents/skills`, so it needs no skills link.
+`setup.sh` installs it, and the `pi` launcher in `scripts/.local/bin` runs it with Node >= 22.19 even when the default Node is older.
+Sign in once with `/login` inside Pi.
+Pi has no permission prompts or sandbox: it runs shell commands and file edits without asking.
+Its `settings.json` and `auth.json` stay machine-local and untracked.
 
 ## Shared Skills
 
@@ -174,7 +181,7 @@ On an older setup, `agents-sync` removes only the legacy links managed by this r
 
 ```bash
 make verify-agent-workflow
-readlink -f ~/.claude/CLAUDE.md ~/.codex/AGENTS.md ~/.config/opencode/AGENTS.md ~/.kimi-code/AGENTS.md   # -> agents/AGENTS.md
+readlink -f ~/.claude/CLAUDE.md ~/.codex/AGENTS.md ~/.config/opencode/AGENTS.md ~/.kimi-code/AGENTS.md ~/.pi/agent/AGENTS.md   # -> agents/AGENTS.md
 readlink -f ~/.claude/skills ~/.kimi-code/skills                                                        # -> the shared skills dir
 readlink -f ~/.agents/skills/code-review/SKILL.md                                                       # -> the canonical shared skill
 readlink -f ~/.claude/settings.json ~/.claude/agents/reviewer.md ~/.codex/agents/reviewer.toml

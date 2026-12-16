@@ -173,6 +173,22 @@ if have claude && have npx; then
   echo "$mcp_have" | grep -qi '^context7' || run claude mcp add --scope user context7 -- npx -y @upstash/context7-mcp || warn "could not add the Context7 MCP"
 fi
 
+# ---- 3a6. Pi coding agent (https://pi.dev). Needs Node >= 22.19; the `pi` launcher in scripts/ picks it up.
+node_ok() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=19)?0:1)' 2>/dev/null; }
+if "$REPO/scripts/.local/bin/pi" --version >/dev/null 2>&1; then
+  ok "Pi already installed"
+elif [ "$INSTALL" = 1 ]; then
+  pi_bin=""
+  for bin in $(ls -d "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin 2>/dev/null | sort -Vr) "$(dirname "$(command -v node || echo /nonexistent/node)")"; do
+    [ -x "$bin/npm" ] && node_ok "$bin/node" && { pi_bin="$bin"; break; }
+  done
+  if [ -n "$pi_bin" ]; then
+    run env PATH="$pi_bin:$PATH" npm install -g --ignore-scripts @earendil-works/pi-coding-agent || warn "could not install Pi"
+  else
+    warn "Pi needs Node >= 22.19 (e.g. nvm install 22), then re-run ./setup.sh"
+  fi
+fi
+
 # ---- 3b. Rex terminal ------------------------------------------------------------------------
 if printf '%s' " $PKGS " | grep -q ' rex '; then
   step "3b Rex terminal"
