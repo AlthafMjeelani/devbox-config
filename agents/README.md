@@ -37,6 +37,14 @@ Its `settings.json` and `auth.json` stay machine-local and untracked.
 The `usage-status` extension shows 5h and 7d quota from `ai-usage` in Pi's footer for Codex and Claude models.
 On Codex models it also records Pi's remaining quota in `~/.local/state/devbox/usage.json` and sets `DEVBOX_USAGE_FILE`, so `herdr-worker` can budget Pi workers.
 
+### Chosen models
+
+`/pick` in Pi (or `model-picks` in a shell) keeps your chosen models and a default per provider in `~/.config/agents/model-picks.json`; see `agents/model-picks.example.json`.
+It limits Pi's `Ctrl+P` cycle and the default `/model` list (`Tab` shows all) from the next Pi start and sets the `standard` model of `claude`, `codex`, `antigravity` and `pi` workers.
+`/provider <name>` switches to a provider's default.
+Saving from `/scoped-models` replaces the list until the next `model-picks apply`.
+After signing in to a new provider, run `model-picks apply` so it is not left out of the cycle.
+
 ## Shared Skills
 
 Skills use the portable format all seven tools support (`SKILL.md` = `name` + `description` +
