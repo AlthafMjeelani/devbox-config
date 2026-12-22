@@ -10,6 +10,8 @@ How to pick models, keep them current, and spend tokens on purpose.
 | Features, fixes, tests, review | standard | medium |
 | Docs, renames, search, summaries | fast | low |
 
+These efforts are ceilings: `agent-route` and the Codex profiles start at low and go up only for risk or size.
+
 Model names are not stored in this repo, and setting them is **optional**. If you set nothing, every engine runs its own default model (Claude, Pi and Amp use the alias-only tiers in `agents/tiers.example.json`). To pin models, use your local file `~/.config/agents/tiers.json`:
 
 ```bash

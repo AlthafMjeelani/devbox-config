@@ -143,9 +143,10 @@ headless runs - so the model is pinned at the call site.
 
 | Tier | Cost per 1M tokens | Routing fit |
 | ---- | ------------------ | ----------- |
-| Luna | $1 input / $6 output | Fast and cheap tasks: docs, PR text, commits, boilerplate. |
-| Terra | $2.50 input / $15 output | Everyday coding, testing, normal build work, and code review. |
-| Sol | $5 input / $30 output | Architecture, debugging, research, and orchestration. |
+| Luna | $0.10 input / $0.50 output | Fast and cheap tasks: docs, PR text, commits, boilerplate. |
+| Terra | $1 input / $5 output | Everyday coding, testing, normal build work, and code review. |
+| Sol | $2 input / $10 output | Architecture, debugging, research, and orchestration. |
+| Astra | $8 input / $40 output | Highest-risk work only: security review and critique. |
 
 Use Low presets for simple work that needs less reasoning and Pro presets only for highest-risk reasoning such as security review and critique.
 

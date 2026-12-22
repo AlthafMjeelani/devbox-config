@@ -18,6 +18,7 @@ The full how-to is `docs/agent-routing.md`.
 | Normal features, fixes, tests, code review | standard | medium |
 | Docs, renames, formatting, search, summaries, commit messages | fast | low |
 
+The efforts above are the ceiling for each tier, not the starting point.
 `agent-route` picks the tier and effort. Its default is low effort. It raises the effort only for risk or size signals.
 
 ## Model names
@@ -48,7 +49,7 @@ No model names live in the repo. Setting them is optional: an empty name means t
 | Antigravity (`agy`) | not documented here; pass flags at start | `--model <name>` | `--effort low\|medium\|high` |
 
 Subagents set `model:` in their frontmatter, generated from `models.json`.
-Codex profiles in `~/.codex/config.toml` can also be used: `codex -p fast|standard|deep`.
+Codex profiles in `~/.codex/config.toml` can also be used: `codex -p fast|standard|deep|max`; they start at low effort except `max`, so raise effort when risk calls for it.
 
 ## Automatic routing
 

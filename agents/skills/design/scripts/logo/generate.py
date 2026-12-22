@@ -7,7 +7,7 @@ opt-in with ``--provider muapi`` and uses its asynchronous image generation API
 with the selected model's prompt/aspect-ratio contract.
 
 Models:
-- Nano Banana (default): gemini-2.5-flash-image - fast, high-volume, low-latency
+- Nano Banana (default): gemini-3.1-flash-lite-image - fast, high-volume, low-latency
 - Nano Banana Pro (--pro): gemini-3-pro-image - professional quality, advanced reasoning
 - MuAPI Nano Banana (--provider muapi): nano-banana - hosted asynchronous image generation
 
@@ -78,7 +78,7 @@ MUAPI_API_KEY = os.environ.get("MUAPI_API_KEY")
 
 # Gemini "Nano Banana" model configurations for image generation
 GEMINI_FLASH = (
-    os.environ.get("GEMINI_FLASH_IMAGE_MODEL") or "gemini-2.5-flash-image"
+    os.environ.get("GEMINI_FLASH_IMAGE_MODEL") or "gemini-3.1-flash-lite-image"
 )  # Nano Banana: fast, high-volume, low-latency
 GEMINI_PRO = (
     os.environ.get("GEMINI_PRO_IMAGE_MODEL") or "gemini-3-pro-image"

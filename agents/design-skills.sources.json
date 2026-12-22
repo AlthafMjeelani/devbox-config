@@ -4,7 +4,7 @@
       "name": "frontend-design",
       "repository": "anthropics/skills",
       "path": "skills/frontend-design",
-      "revision": "ca45fc496a3436251f191354091d557da31c15b5",
+      "revision": "c82f95bc9d46711013adb11f692bcd915f559ce0",
       "local_changes": [
         "Replaced the earlier generic frontend-design skill"
       ]
@@ -13,100 +13,101 @@
       "name": "pptx",
       "repository": "anthropics/skills",
       "path": "skills/pptx",
-      "revision": "ca45fc496a3436251f191354091d557da31c15b5",
+      "revision": "c82f95bc9d46711013adb11f692bcd915f559ce0",
       "local_changes": []
     },
     {
       "name": "pdf",
       "repository": "anthropics/skills",
       "path": "skills/pdf",
-      "revision": "ca45fc496a3436251f191354091d557da31c15b5",
+      "revision": "c82f95bc9d46711013adb11f692bcd915f559ce0",
       "local_changes": []
     },
     {
       "name": "docx",
       "repository": "anthropics/skills",
       "path": "skills/docx",
-      "revision": "ca45fc496a3436251f191354091d557da31c15b5",
+      "revision": "c82f95bc9d46711013adb11f692bcd915f559ce0",
       "local_changes": []
     },
     {
       "name": "xlsx",
       "repository": "anthropics/skills",
       "path": "skills/xlsx",
-      "revision": "ca45fc496a3436251f191354091d557da31c15b5",
+      "revision": "c82f95bc9d46711013adb11f692bcd915f559ce0",
       "local_changes": []
     },
     {
       "name": "webapp-testing",
       "repository": "anthropics/skills",
       "path": "skills/webapp-testing",
-      "revision": "ca45fc496a3436251f191354091d557da31c15b5",
+      "revision": "c82f95bc9d46711013adb11f692bcd915f559ce0",
       "local_changes": []
     },
     {
       "name": "web-design-guidelines",
       "repository": "vercel-labs/agent-skills",
       "path": "skills/web-design-guidelines",
-      "revision": "1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62",
+      "revision": "18e8440f8e9eebe072fe1617bf19af957e942a97",
       "local_changes": []
     },
     {
       "name": "vercel-react-best-practices",
       "repository": "vercel-labs/agent-skills",
       "path": "skills/react-best-practices",
-      "revision": "1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62",
+      "revision": "18e8440f8e9eebe072fe1617bf19af957e942a97",
       "local_changes": []
     },
     {
       "name": "vercel-composition-patterns",
       "repository": "vercel-labs/agent-skills",
       "path": "skills/composition-patterns",
-      "revision": "1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62",
+      "revision": "18e8440f8e9eebe072fe1617bf19af957e942a97",
       "local_changes": []
     },
     {
       "name": "vercel-react-native-skills",
       "repository": "vercel-labs/agent-skills",
       "path": "skills/react-native-skills",
-      "revision": "1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62",
+      "revision": "18e8440f8e9eebe072fe1617bf19af957e942a97",
       "local_changes": []
     },
     {
       "name": "ui-ux-pro-max",
       "repository": "nextlevelbuilder/ui-ux-pro-max-skill",
       "path": ".claude/skills/ui-ux-pro-max",
-      "revision": "b7d5353e0130feb8c5574ef1251f8a1db1873ccb",
+      "revision": "1752d28c14474ef8e2240e8732898e0fe8de7c71",
       "local_changes": [
-        "Replaced Claude plugin-root paths with host-independent skill-directory placeholders."
+        "Replaced Claude plugin-root paths with host-independent skill-directory placeholders.",
+        "Removed upstream-repository-only tests that cannot run from the installed skill."
       ]
     },
     {
       "name": "design-system",
       "repository": "nextlevelbuilder/ui-ux-pro-max-skill",
       "path": ".claude/skills/design-system",
-      "revision": "b7d5353e0130feb8c5574ef1251f8a1db1873ccb",
+      "revision": "1752d28c14474ef8e2240e8732898e0fe8de7c71",
       "local_changes": []
     },
     {
       "name": "slides",
       "repository": "nextlevelbuilder/ui-ux-pro-max-skill",
       "path": ".claude/skills/slides",
-      "revision": "b7d5353e0130feb8c5574ef1251f8a1db1873ccb",
+      "revision": "1752d28c14474ef8e2240e8732898e0fe8de7c71",
       "local_changes": []
     },
     {
       "name": "impeccable",
       "repository": "pbakaus/impeccable",
       "path": "plugin/skills/impeccable",
-      "revision": "c3bb418ee38ee49a6b999b7752c1368f3123a2bd",
+      "revision": "e5dff61ece40654c2c8e7eb0b8149eab3c3b25f7",
       "local_changes": []
     },
     {
       "name": "shadcn",
       "repository": "shadcn-ui/ui",
       "path": "skills/shadcn",
-      "revision": "d549251bab2e57dbf72f7c909d6458c02c43f529",
+      "revision": "b37b8de86abf8da35698ac8a0249118959330ed6",
       "local_changes": []
     },
     {
@@ -127,8 +128,25 @@
       "name": "design-mobile-apps",
       "repository": "designed-by-ai/skills",
       "path": "skills/design-mobile-apps",
-      "revision": "03c20aec6dcedb5fabfb03dc37982eb52ef19ed6",
+      "revision": "f47b51b1bccec1eb6394709edd0230db0c32863f",
       "local_changes": []
+    },
+    {
+      "name": "mcp-builder",
+      "repository": "anthropics/skills",
+      "path": "skills/mcp-builder",
+      "revision": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "local_changes": []
+    },
+    {
+      "name": "claude-api",
+      "repository": "anthropics/skills",
+      "path": "skills/claude-api",
+      "revision": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "local_changes": [
+        "Moved the quick-reference sections to shared/quick-reference.md to stay under the 500-line SKILL.md limit.",
+        "Added a note about model releases newer than the cached table."
+      ]
     }
   ]
 }

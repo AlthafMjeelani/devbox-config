@@ -78,13 +78,13 @@
       }
     },
     "plan": {
-      "model": "openai/gpt-6.1-sol"
+      "model": "openai/gpt-6.2-sol"
     },
     "architect": {
-      "model": "openai/gpt-6.1-sol"
+      "model": "openai/gpt-6.2-sol"
     },
     "debugger": {
-      "model": "openai/gpt-6.1-sol"
+      "model": "openai/gpt-6.2-sol"
     },
     "tester": {
       "model": "openai/gpt-6.1-terra"
@@ -93,7 +93,7 @@
       "model": "openai/gpt-6.1-terra"
     },
     "security-reviewer": {
-      "model": "openai/gpt-6.1-sol-pro"
+      "model": "openai/gpt-6.3-astra-pro"
     },
     "docs-writer": {
       "model": "openai/gpt-6-luna-low"
@@ -102,13 +102,13 @@
       "model": "openai/gpt-6-luna-low"
     },
     "refactor-planner": {
-      "model": "openai/gpt-6.1-sol"
+      "model": "openai/gpt-6.2-sol"
     },
     "researcher": {
-      "model": "openai/gpt-6.1-sol-low"
+      "model": "openai/gpt-6.2-sol-low"
     },
     "critic": {
-      "model": "openai/gpt-6.1-sol-pro"
+      "model": "openai/gpt-6.3-astra-pro"
     }
   },
   "provider": {
@@ -320,8 +320,8 @@
             "textVerbosity": "medium"
           }
         },
-        "gpt-6.1-sol": {
-          "name": "GPT 6.1 Sol",
+        "gpt-6.3-astra": {
+          "name": "GPT 6.3 Astra",
           "limit": {
             "context": 1050000,
             "output": 128000
@@ -336,9 +336,47 @@
             ]
           }
         },
-        "gpt-6.1-sol-low": {
-          "name": "GPT 6.1 Sol Low",
-          "id": "gpt-6.1-sol",
+        "gpt-6.3-astra-pro": {
+          "name": "GPT 6.3 Astra Pro",
+          "id": "gpt-6.3-astra",
+          "limit": {
+            "context": 1050000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "options": {
+            "reasoningEffort": "high",
+            "reasoningSummary": "detailed",
+            "textVerbosity": "medium"
+          }
+        },
+        "gpt-6.2-sol": {
+          "name": "GPT 6.2 Sol",
+          "limit": {
+            "context": 1050000,
+            "output": 128000
+          },
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          }
+        },
+        "gpt-6.2-sol-low": {
+          "name": "GPT 6.2 Sol Low",
+          "id": "gpt-6.2-sol",
           "limit": {
             "context": 1050000,
             "output": 128000
@@ -358,9 +396,9 @@
             "textVerbosity": "medium"
           }
         },
-        "gpt-6.1-sol-pro": {
-          "name": "GPT 6.1 Sol Pro",
-          "id": "gpt-6.1-sol",
+        "gpt-6.2-sol-pro": {
+          "name": "GPT 6.2 Sol Pro",
+          "id": "gpt-6.2-sol",
           "limit": {
             "context": 1050000,
             "output": 128000
@@ -552,105 +590,6 @@
             }
           }
         },
-        "gpt-5.1-codex-max": {
-          "name": "GPT 5.1 Codex Max (OAuth)",
-          "limit": {
-            "context": 400000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "variants": {
-            "low": {
-              "reasoningEffort": "low",
-              "reasoningSummary": "detailed",
-              "textVerbosity": "medium"
-            },
-            "medium": {
-              "reasoningEffort": "medium",
-              "reasoningSummary": "detailed",
-              "textVerbosity": "medium"
-            },
-            "high": {
-              "reasoningEffort": "high",
-              "reasoningSummary": "detailed",
-              "textVerbosity": "medium"
-            },
-            "xhigh": {
-              "reasoningEffort": "xhigh",
-              "reasoningSummary": "detailed",
-              "textVerbosity": "medium"
-            }
-          }
-        },
-        "gpt-5.1-codex": {
-          "name": "GPT 5.1 Codex (OAuth)",
-          "limit": {
-            "context": 400000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "variants": {
-            "low": {
-              "reasoningEffort": "low",
-              "reasoningSummary": "auto",
-              "textVerbosity": "medium"
-            },
-            "medium": {
-              "reasoningEffort": "medium",
-              "reasoningSummary": "auto",
-              "textVerbosity": "medium"
-            },
-            "high": {
-              "reasoningEffort": "high",
-              "reasoningSummary": "detailed",
-              "textVerbosity": "medium"
-            }
-          }
-        },
-        "gpt-5.1-codex-mini": {
-          "name": "GPT 5.1 Codex Mini (OAuth)",
-          "limit": {
-            "context": 400000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "variants": {
-            "medium": {
-              "reasoningEffort": "medium",
-              "reasoningSummary": "auto",
-              "textVerbosity": "medium"
-            },
-            "high": {
-              "reasoningEffort": "high",
-              "reasoningSummary": "detailed",
-              "textVerbosity": "medium"
-            }
-          }
-        },
         "gpt-5.1": {
           "name": "GPT 5.1 (OAuth)",
           "limit": {
@@ -687,44 +626,6 @@
               "reasoningSummary": "detailed",
               "textVerbosity": "high"
             }
-          }
-        },
-        "gpt-5-codex": {
-          "name": "GPT 5 Codex (OAuth)",
-          "limit": {
-            "context": 400000,
-            "output": 128000
-          },
-          "modalities": {
-            "input": [
-              "text",
-              "image"
-            ],
-            "output": [
-              "text"
-            ]
-          },
-          "variants": {
-            "low": {
-              "reasoningEffort": "low",
-              "reasoningSummary": "auto",
-              "textVerbosity": "medium"
-            },
-            "medium": {
-              "reasoningEffort": "medium",
-              "reasoningSummary": "auto",
-              "textVerbosity": "medium"
-            },
-            "high": {
-              "reasoningEffort": "high",
-              "reasoningSummary": "detailed",
-              "textVerbosity": "medium"
-            }
-          },
-          "options": {
-            "reasoningEffort": "high",
-            "reasoningSummary": "detailed",
-            "textVerbosity": "medium"
           }
         }
       }
