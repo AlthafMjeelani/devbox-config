@@ -1,6 +1,6 @@
 ---
 name: crew
-description: Use when orchestrating several agents in parallel - split a request into independent features, dispatch one crewmate per feature with the `crew` CLI, then report status on request (not continuously).
+description: Use when the user asks for `crew`, or when several agents must run in parallel outside Herdr - split a request into independent features, dispatch one crewmate per feature with the `crew` CLI, then report status on request (not continuously).
 compatibility: Requires the local Crew, git-wt, Herdr, Rex, or tmux, and agent CLI setup. In Amp orbs, use native Amp delegation or separate orb threads instead.
 ---
 ## What it is
@@ -25,7 +25,7 @@ Use `crew` when each task should independently edit, test, and commit a shippabl
 Native subagents share the parent workspace and are not a substitute for crew's Git worktree isolation. Do not dispatch concurrent editing subagents that may touch the same files.
 
 ## Dispatch routing
-In herdr or Rex, use Crew by default and follow the direct delegation instructions in `agent-orchestration` when the user names Codex or Claude as the worker.
+Inside Herdr, delegate with `agent-orchestration` instead; use Crew there only when the user asks for it by name.
 Follow the host’s native delegation path in an Amp orb.
 
 ## The protocol

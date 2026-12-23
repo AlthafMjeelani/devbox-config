@@ -62,7 +62,7 @@ python3 scripts/logo/search.py "healthcare medical" --domain industry
 
 ### Logo: Generate with AI
 
-**ALWAYS** generate output logo images with white background.
+Generate logo images on a white background.
 
 ```bash
 python3 scripts/logo/generate.py --brand "TechFlow" --style minimalist --industry tech
@@ -72,9 +72,9 @@ python3 scripts/logo/generate.py --brand "TechFlow" --provider muapi
 python3 scripts/logo/generate.py --brand "TechFlow" --provider muapi --muapi-model nano-banana-pro
 ```
 
-**IMPORTANT:** When scripts fail, try to fix them directly.
+If a script fails, fix it and run it again.
 
-After generation, **ALWAYS** ask user about HTML preview via `AskUserQuestion`. If yes, use the bundled `ui-ux-pro-max` skill for the gallery.
+After generation, ask the user whether they want an HTML preview. If yes, use the bundled `ui-ux-pro-max` skill for the gallery.
 
 ## CIP Design (Built-in)
 
