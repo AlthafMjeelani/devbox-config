@@ -128,11 +128,31 @@ conflicts_of() { # stdin: stow output -> relative conflicting paths
     -e 's/.*existing target is not owned by stow: //p' \
     -e 's/.*over existing target \(.*\) since .*/\1/p'
 }
+# A file renamed only by case (forms.md -> FORMS.md) leaves an old link that still resolves on a
+# case-insensitive disk (macOS), and Stow refuses to replace it. Such a link is safe to remove.
+case_renamed_links() { # stdin: stow output -> relative paths of those links
+  local rel target
+  sed -n 's/.*existing target is stowed to a different package: \(.*\) => .*/\1/p' | while IFS= read -r rel; do
+    [ -L "$HOME/$rel" ] || continue
+    target="$(readlink "$HOME/$rel")"
+    case "$target" in */"$rel") continue ;; esac
+    case "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" in
+      */"$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')") printf '%s\n' "$rel" ;;
+    esac
+  done
+}
 if have stow; then
   for _ in 1 2 3 4 5; do
     out="$(stow -d "$REPO" -t "$HOME" --no-folding -n -S $PKGS 2>&1)" && break
     list="$(printf '%s\n' "$out" | conflicts_of | sort -u)"
-    [ -n "$list" ] || { printf '%s\n' "$out" >&2; die "Stow failed for a reason this script cannot fix."; }
+    renamed="$(printf '%s\n' "$out" | case_renamed_links | sort -u)"
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      if [ "$DRY" = 1 ]; then warn "would remove old link ~/$rel"; continue; fi
+      rm "$HOME/$rel"
+      ok "removed old link ~/$rel (file was renamed)"
+    done <<<"$renamed"
+    [ -n "$list$renamed" ] || { printf '%s\n' "$out" >&2; die "Stow failed for a reason this script cannot fix."; }
     while IFS= read -r rel; do
       [ -n "$rel" ] || continue
       src="$HOME/$rel"
