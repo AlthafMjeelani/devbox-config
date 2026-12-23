@@ -55,7 +55,7 @@
       "Read(**/service-account*.json)"
     ]
   },
-  "model": "sonnet",
+  "model": "opus",
   "hooks": {
     "PreToolUse": [
       {
