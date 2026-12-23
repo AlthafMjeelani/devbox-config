@@ -25,8 +25,8 @@ Tokens are the budget. Every file read, tool output and old message is re-sent e
 - A fresh session that reads these continues without the old history.
 
 ## Offload noisy work
-- Searches, log digging, big reads and reviews go to a subagent or `crew` worker; the main session receives only the summary.
-- Use headless runs (`codex exec`, `claude -p`) for one-shot jobs.
+- Searches, log digging, big reads and reviews go to a read-only subagent; the main session receives only the summary.
+- Delegated work that edits files follows `agent-orchestration`.
 
 ## Prompting
 - State the whole request in one message, with acceptance criteria. Many small follow-ups cost more than one clear brief.

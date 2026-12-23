@@ -5,8 +5,7 @@ Keep this file short; it loads into every agent's context.
 Project-specific rules live in each repo's own `AGENTS.md`.
 
 ## Working style
-- Plan first: write a plan and wait for the user to review and approve it before writing or editing any code.
-- When you have enough to act, act. Don't re-derive facts already in context.
+- Plan first: state the scope in one line, write a plan, and wait for the user to approve it before writing or editing any code.
 - Lead with the shortest useful answer; expand only when asked.
 - On technical decisions, don't give much weight to development cost.
   Prefer quality, simplicity, robustness, scalability, and long-term maintainability.
@@ -19,17 +18,14 @@ Before changing any code:
 1. Read the repo's own instructions first: `AGENTS.md` (or `CLAUDE.md`) at the repo root and in the folder you will touch, then `README` / `CONTRIBUTING` for commands.
    Follow them over these defaults. If none exist, say so and infer commands from `package.json`, `Makefile`, `pubspec.yaml`, `go.mod` and similar.
 2. Check `git status` and the current branch. Never edit directly on `main`, `master`, `dev`, `develop`, `staging` or `trunk`; create a new feature branch for a single task, and use a worktree only when running multiple tasks in the same repo. If already on a feature branch, continue on it when the edit belongs to the same task; otherwise ask the user before creating a new feature branch.
-3. State the scope in one line, write a plan, and wait for user approval before writing any code.
 
 While coding:
 - Keep changes small and focused; follow the existing conventions, structure and tokens.
-- Reproduce a bug before fixing it. Add or update tests with the change.
+- Reproduce a bug end-to-end, as a real user would, before fixing it. Add or update tests with the change.
 - Run the project's lint, typecheck and tests, and fix what your change broke.
 
 Before finishing:
 - Run the `verify-task` skill and base your report on its output.
-- Review your own `git diff` and remove stray edits.
-- Report what changed, what you verified (with command output) and what you did not.
 - Every change goes through a pull request; commit, push or open a PR from your feature branch when ready/asked.
 - Never push directly or force-push to `main`, `master`, `dev`, `develop`, `staging` or `trunk`; this is blocked. Feature branches may be pushed, and force-pushed with `--force-with-lease` after a rebase.
 
@@ -52,15 +48,12 @@ Before finishing:
 
 ## Commits
 - Conventional-commit style subjects (`feat:`, `fix:`, `chore:` ...).
-- Work on a new feature branch for a single task (or a worktree only for multiple tasks in the same repo), and ship every change through a pull request; commit, push or open a PR only when ready/asked.
 - Never auto-add the agent name as a co-author or `Co-Authored-By` trailer.
 - After a branch is merged or rebased into the default branch, delete it locally (`git branch -d`) and on the remote (`git push origin --delete <branch>`), then `git fetch --prune`.
   First confirm it landed (`git branch --merged <default>`, or `git cherry`, or the PR is merged). Never delete protected branches or a branch with unmerged commits or an open PR.
 
 ## Quality bar
 - No half-done work. If tests fail or a step is skipped, say so plainly with the output.
-- Fix bugs by first reproducing them end-to-end, as a real user would.
-  That is how you find the real problem so the fix actually solves it.
 - Report unrelated lint errors, test failures, flaky tests, or defects.
   Fix them only when they block the requested work, were caused by the current change, or the user approves expanding scope.
 - UI/UX: match existing tokens, spacing, and states (loading / empty / error).
@@ -76,26 +69,14 @@ Before finishing:
 ## Token efficiency
 - Use the newest model in the right tier for the task (`model-routing`); do not switch models mid-session.
 - One task per session; compact at about 65% of the window; keep plans and handoffs in files (`context-management`).
-- Don't re-read files already shown in context.
 - Reviews: findings first, severity-tagged, one line of context each. Don't summarize a diff the user can read.
-- Prefer targeted `grep` / read over broad `find` / `cat`.
 
 ## Business artifacts
 - For polished reports, presentations, workbooks or interactive deliverables, use `premium-artifact-design-director`, which routes to `professional-artifact-design` and the installed format skill.
   Apply `artifact-quality-review` before delivery; keep illustrative data and live verified results distinct.
 
-## Kimi Code & Antigravity role routing
-When running under Kimi Code or Google Antigravity, compose shared skills with native subagents:
-- Reviewer: `code-review` + read-only inspection.
-- Security reviewer: `security-review` + read-only inspection.
-- Architect: `autoplan` and `eng-review` as relevant + non-editing plan mode.
-- Refactor planner: `refactor-planner` + non-editing plan mode.
-- Researcher: `research` on the main agent; explore local repository evidence before web search.
-- Critic: `critique` on the main agent; do not edit.
-- Debugger: `systematic-debugging`, then code edits only after reproducing and confirming the root cause.
-- Tester: `test-writer` or `test-driven-development`; limit edits to tests unless explicitly asked otherwise.
-- Documentation writer: `documentation`; limit edits to documentation.
-- PR writer: `pull-request` on the main agent; do not edit or create a PR unless explicitly asked.
+## Kimi Code and Antigravity
+When running under either, read `references/role-routing.md` in the `agent-orchestration` skill before taking a reviewer, architect, debugger or other role.
 
 ## More context
 - For decisions that would benefit from the user's viewpoints, read `~/OPINIONS.md`.

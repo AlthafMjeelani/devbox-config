@@ -8,7 +8,7 @@ description: The standard end-to-end process for any UI or design task, from bri
 Follow this order. Skip a step only when it clearly does not apply, and say so.
 
 1. **Brief.** Goal, audience, platform, brand, constraints, success check. If a figma.com link exists, use `figma-workflow`. Read the project's `AGENTS.md` and design docs first.
-2. **Direction.** Run `ui-ux-pro-max` (`--design-system`) for style, palette, type and patterns. For brand work add `brand` or `brand-guidelines`. For dashboards add `admin-panel-dashboard-design`; for mobile use Flutter (`flutter-ui-ux-design`).
+2. **Direction.** Run `ui-ux-pro-max` (`--design-system`) for style, palette, type and patterns. For brand work add `brand`. For dashboards add `admin-panel-dashboard-design`; for mobile use Flutter (`flutter-ui-ux-design`).
 3. **Tokens.** Define or reuse color, type, spacing, radius and motion tokens (`tailwind-design-tokens`, `design-system`). No hardcoded one-off values.
 4. **Build.** Reuse existing components first (`ui-styling`, shadcn). Cover all states: empty, loading, error, disabled, hover, focus, dark mode, long text. Responsive at 360, 768 and 1280 wide.
 5. **Motion.** Only where it explains change (`web-motion-and-microinteractions`); respect reduced motion.
