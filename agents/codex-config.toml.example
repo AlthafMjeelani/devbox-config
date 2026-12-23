@@ -1,7 +1,7 @@
 # Copy the settings below into ~/.codex/config.toml on each machine.
 # Do not symlink this file: Codex appends local project trust and TUI state.
 
-# Model: keep the newest flagship as the default; pick tiers per task with profiles below (codex -p fast|standard|deep).
+# Model: keep the newest flagship as the default; pick tiers per task with profiles below (codex -p fast|standard|deep|max).
 model = "gpt-6.1-terra"
 model_reasoning_effort = "low"
 
@@ -27,8 +27,13 @@ model = "gpt-6.1-terra"
 model_reasoning_effort = "low"
 
 [profiles.deep]
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "low"
+
+# Hardest work only: costs more than Sol. With ChatGPT sign-in it needs Codex CLI 0.177.1 or newer.
+[profiles.max]
+model = "gpt-6.3-astra"
+model_reasoning_effort = "high"
 
 [tui]
 status_line_use_colors = false

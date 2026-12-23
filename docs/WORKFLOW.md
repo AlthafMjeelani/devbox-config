@@ -19,7 +19,7 @@ stow packages (`agents/`, `opencode/`, `scripts/`, `commandcode/`, `antigravity/
 | Layer | Shared across all 7? | Where it lives |
 |---|---|---|
 | **Instructions** (`AGENTS.md` / `CLAUDE.md` / `GEMINI.md`) | ✅ identical | `agents/AGENTS.md` → linked into each tool; Amp reads `~/AGENTS.md` |
-| **Skills** (36) | ✅ identical | `agents/skills/` → linked into each tool; Codex discovers `~/.agents/skills`; Amp discovers `~/.claude/skills`; CommandCode discovers `~/.commandcode/skills`; Antigravity discovers `~/.gemini/antigravity-cli/skills` |
+| **Skills** (133) | ✅ identical | `agents/skills/` → linked into each tool; Codex discovers `~/.agents/skills`; Amp discovers `~/.claude/skills`; CommandCode discovers `~/.commandcode/skills`; Antigravity discovers `~/.gemini/antigravity-cli/skills` |
 | **Commands** (41 slash commands) | ❌ OpenCode only | `opencode/.config/opencode/commands/` |
 | **Subagents** (10 generated roles + native built-ins) | partly | OpenCode canonical prompts → generated Claude/Codex files; Kimi, Amp, CommandCode, and Antigravity compose skills with native agents/tools |
 | **Config** | ❌ per-tool | `opencode.json` / Claude `settings.json` / Codex `config.toml` / Kimi `config.toml` / Amp `settings.json` / CommandCode `settings.json` / Antigravity `settings.json` |
@@ -65,7 +65,7 @@ Think → Align → Plan → Plan-review → Build → Review → Test → Ship 
 OpenCode routing is OpenAI-only.
 Luna Low handles lightweight writing, Terra handles everyday implementation and review, and Sol
 handles reasoning-intensive planning and debugging.
-Sol Pro is reserved for the highest-risk security and critique work.
+Astra Pro (GPT-6.3 Astra at high effort) is reserved for the highest-risk security and critique work.
 
 `build` and `reviewer` sit a notch below their tier because they run on every ship.
 `build` drives the entire gate - review, auto-fix, test/lint fixes, CI fixes - and that fix work is
@@ -381,7 +381,9 @@ Each routes to a subagent (which fixes the model) and usually uses the linked sk
 | `/init-agents-md` | build (standard/low) | project-agents-md | Seed a per-project `AGENTS.md` (+ `CLAUDE.md` symlink) |
 | `/init-gate` | build (standard/low) | - | Seed optional `.gate.sh` ship-gate overrides |
 
-### Skills (36) - shared across Claude, Codex, OpenCode, Kimi Code, Amp, and CommandCode
+### Core workflow skills - shared across Claude, Codex, OpenCode, Kimi Code, Amp, and CommandCode
+
+The table lists the core workflow skills only; the full set of 133 is in `agents/skills/`.
 
 | Skill | For | Used by |
 |---|---|---|
